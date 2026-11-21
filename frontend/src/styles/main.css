@@ -1,97 +1,27 @@
-:root {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  line-height: 1.5;
-  color: #1a202c;
-  background-color: #f7fafc;
+@import './tokens.css';
+
+*, *::before, *::after {
+  box-sizing: border-box;
 }
 
-body {
+html, body {
   margin: 0;
-  display: flex;
-  min-height: 100vh;
+  padding: 0;
+  width: 100%;
+  min-height: 100%;
+  font-family: var(--font-sans);
+  background-color: var(--color-warm-canvas);
+  color: var(--color-ink-primary);
+  -webkit-font-smoothing: antialiased;
 }
 
 #root {
-  width: 100%;
-}
-
-.container {
-  max-width: 680px;
-  margin: 4rem auto;
-  padding: 2rem;
-  background: #ffffff;
-  border-radius: 8px;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-}
-
-h1 {
-  font-size: 2rem;
-  margin-top: 0;
-  color: #2b6cb0;
-}
-
-.subtitle {
-  color: #4a5568;
-  margin-bottom: 2rem;
-}
-
-.status-card {
-  padding: 1.25rem;
-  background-color: #edf2f7;
-  border-radius: 6px;
-  margin-top: 1.5rem;
-}
-
-.status-card h2 {
-  font-size: 1.1rem;
-  margin-top: 0;
-  margin-bottom: 0.75rem;
-}
-
-.status-row {
+  min-height: 100vh;
   display: flex;
-  justify-content: space-between;
-  padding: 0.5rem 0;
-  border-bottom: 1px solid #e2e8f0;
+  flex-direction: column;
 }
 
-.status-row:last-child {
-  border-bottom: none;
-}
-
-.status-badge {
-  font-weight: 600;
-  padding: 0.2rem 0.6rem;
-  border-radius: 4px;
-  font-size: 0.85rem;
-}
-
-.status-checking {
-  background-color: #feebc8;
-  color: #7b341e;
-}
-
-.status-available {
-  background-color: #c6f6d5;
-  color: #22543d;
-}
-
-.status-unavailable {
-  background-color: #fed7d7;
-  color: #742a2a;
-}
-
-.refresh-button {
-  margin-top: 1rem;
-  padding: 0.5rem 1rem;
-  background-color: #3182ce;
-  color: white;
-  border: none;
-  border-radius: 4px;
-  font-size: 0.9rem;
-  cursor: pointer;
-}
-
-.refresh-button:hover {
-  background-color: #2b6cb0;
+:focus-visible {
+  outline: 2px solid var(--focus-border);
+  outline-offset: 2px;
 }
