@@ -1,0 +1,367 @@
+import { useState, useRef, type FormEvent } from 'react'
+import { PASSWORD_POLICY, validatePassword, validateEmail } from '../../shared/passwordPolicy'
+import '../login/LoginPage.css'
+
+interface RecoverPageProps {
+  onNavigate: (route: string) => void
+}
+
+export function RecoverPage({ onNavigate }: RecoverPageProps) {
+  const [email, setEmail] = useState('')
+  const [recoveryCode, setRecoveryCode] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+
+  // Validation errors
+  const [emailError, setEmailError] = useState<string | null>(null)
+  const [codeError, setCodeError] = useState<string | null>(null)
+  const [passwordError, setPasswordError] = useState<string | null>(null)
+  const [confirmPasswordError, setConfirmPasswordError] = useState<string | null>(null)
+
+  // Honest status feedback
+  const [statusMessage, setStatusMessage] = useState<string | null>(null)
+
+  // Element refs for accessible error focus
+  const emailInputRef = useRef<HTMLInputElement>(null)
+  const codeInputRef = useRef<HTMLInputElement>(null)
+  const passwordInputRef = useRef<HTMLInputElement>(null)
+  const confirmPasswordInputRef = useRef<HTMLInputElement>(null)
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    setStatusMessage(null)
+
+    let hasError = false
+    let firstErrorField: 'email' | 'code' | 'password' | 'confirm' | null = null
+
+    // Email validation
+    if (!email.trim()) {
+      setEmailError('Please enter your account email.')
+      hasError = true
+      firstErrorField = 'email'
+    } else if (!validateEmail(email)) {
+      setEmailError('Please enter a valid email address.')
+      hasError = true
+      firstErrorField = 'email'
+    } else {
+      setEmailError(null)
+    }
+
+    // Recovery Code validation (non-empty check; do not assume strict format until backend contract defines it)
+    if (!recoveryCode.trim()) {
+      setCodeError('Please enter an unused recovery code.')
+      hasError = true
+      if (!firstErrorField) firstErrorField = 'code'
+    } else {
+      setCodeError(null)
+    }
+
+    // New Password validation (consistent with registration policy: min 15 chars)
+    const passCheck = validatePassword(newPassword)
+    if (!passCheck.valid) {
+      setPasswordError(passCheck.error || 'Invalid password.')
+      hasError = true
+      if (!firstErrorField) firstErrorField = 'password'
+    } else {
+      setPasswordError(null)
+    }
+
+    // Confirm Password validation
+    if (!confirmPassword) {
+      setConfirmPasswordError('Please confirm your new password.')
+      hasError = true
+      if (!firstErrorField) firstErrorField = 'confirm'
+    } else if (newPassword !== confirmPassword) {
+      setConfirmPasswordError('Passwords do not match.')
+      hasError = true
+      if (!firstErrorField) firstErrorField = 'confirm'
+    } else {
+      setConfirmPasswordError(null)
+    }
+
+    if (hasError) {
+      if (firstErrorField === 'email') emailInputRef.current?.focus()
+      else if (firstErrorField === 'code') codeInputRef.current?.focus()
+      else if (firstErrorField === 'password') passwordInputRef.current?.focus()
+      else if (firstErrorField === 'confirm') confirmPasswordInputRef.current?.focus()
+      return
+    }
+
+    // Honest handling: Account recovery endpoint is not connected yet
+    setStatusMessage('Password recovery will be available when account recovery is connected.')
+  }
+
+  return (
+    <div className="login-container">
+      {/* Brand Panel */}
+      <section className="brand-panel" aria-label="BreatheWise Introduction">
+        <header className="brand-top">
+          <div className="brand-logo-lockup">
+            <svg
+              className="brand-icon"
+              viewBox="0 0 28 28"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+            >
+              <path
+                d="M14 3C8.5 7 5 12.5 5 17.5C5 22.5 9 26 14 26C19 26 23 22.5 23 17.5C23 12.5 19.5 7 14 3Z"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M14 9V23M14 14C11.5 13 8.5 14 8.5 14M14 18C16.5 17 19.5 18 19.5 18"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+              />
+            </svg>
+            <span className="brand-wordmark">BreatheWise</span>
+          </div>
+        </header>
+
+        <div className="brand-body">
+          <h1 className="brand-headline">
+            A little planning.
+            <br />
+            A better everyday.
+          </h1>
+          <p className="brand-supporting">
+            Bring your household’s plans, journeys, and home-air actions together.
+          </p>
+        </div>
+
+        <svg
+          className="brand-art"
+          viewBox="0 0 200 200"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
+        >
+          <path
+            d="M20 160C60 160 80 120 100 80C120 40 160 40 180 50"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="round"
+          />
+          <path
+            d="M30 180C70 180 95 140 115 100C135 60 165 70 190 75"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+          <circle cx="100" cy="80" r="4" fill="currentColor" />
+          <circle cx="140" cy="50" r="3" fill="currentColor" />
+        </svg>
+
+        <footer className="brand-footer">
+          <span>Healthy households in changing air.</span>
+        </footer>
+      </section>
+
+      {/* Form Panel */}
+      <main className="form-panel">
+        <div className="form-content">
+          <div className="form-header">
+            <h2 className="form-title">Recover your account</h2>
+            <p className="form-subtitle">Use one of the recovery codes you saved when creating your account.</p>
+          </div>
+
+          <div
+            style={{
+              padding: '0.625rem 0.875rem',
+              backgroundColor: 'var(--color-warm-muted)',
+              border: '1px solid var(--color-warm-border)',
+              borderRadius: '6px',
+              fontSize: '0.8125rem',
+              lineHeight: 1.45,
+              color: 'var(--color-ink-secondary)',
+              marginBottom: '1.25rem',
+            }}
+          >
+            Resetting your password signs you out of existing sessions across all devices.
+          </div>
+
+          {statusMessage && (
+            <div className="status-banner status-banner-info" role="status" aria-live="polite">
+              <span>{statusMessage}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} noValidate>
+            {/* Account Email */}
+            <div className="input-group">
+              <label htmlFor="recover-email" className="input-label">
+                Account email
+              </label>
+              <div className="input-wrapper">
+                <input
+                  ref={emailInputRef}
+                  id="recover-email"
+                  type="email"
+                  className={`text-input ${emailError ? 'has-error' : ''}`}
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value)
+                    if (emailError) setEmailError(null)
+                  }}
+                  autoComplete="username"
+                  aria-invalid={Boolean(emailError)}
+                  aria-describedby={emailError ? 'recover-email-error' : undefined}
+                />
+              </div>
+              {emailError && (
+                <div id="recover-email-error" className="input-error-msg" role="alert">
+                  {emailError}
+                </div>
+              )}
+            </div>
+
+            {/* Recovery Code */}
+            <div className="input-group">
+              <label htmlFor="recover-code" className="input-label">
+                Recovery code
+              </label>
+              <div className="input-wrapper">
+                <input
+                  ref={codeInputRef}
+                  id="recover-code"
+                  type="text"
+                  className={`text-input ${codeError ? 'has-error' : ''}`}
+                  value={recoveryCode}
+                  onChange={(e) => {
+                    setRecoveryCode(e.target.value)
+                    if (codeError) setCodeError(null)
+                  }}
+                  autoComplete="off"
+                  spellCheck="false"
+                  placeholder="Paste or type one unused code"
+                  aria-invalid={Boolean(codeError)}
+                  aria-describedby={codeError ? 'recover-code-error' : 'recover-code-hint'}
+                />
+              </div>
+              <div id="recover-code-hint" style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)', marginTop: '0.25rem' }}>
+                Each code can be used once. Once submitted, it cannot be used again.
+              </div>
+              {codeError && (
+                <div id="recover-code-error" className="input-error-msg" role="alert">
+                  {codeError}
+                </div>
+              )}
+            </div>
+
+            {/* New Password */}
+            <div className="input-group">
+              <label htmlFor="recover-new-password" className="input-label">
+                New password
+              </label>
+              <div className="input-wrapper">
+                <input
+                  ref={passwordInputRef}
+                  id="recover-new-password"
+                  type={showPassword ? 'text' : 'password'}
+                  className={`text-input input-has-toggle ${passwordError ? 'has-error' : ''}`}
+                  value={newPassword}
+                  onChange={(e) => {
+                    setNewPassword(e.target.value)
+                    if (passwordError) setPasswordError(null)
+                  }}
+                  autoComplete="new-password"
+                  aria-invalid={Boolean(passwordError)}
+                  aria-describedby={passwordError ? 'new-password-error' : 'new-password-hint'}
+                />
+                <button
+                  type="button"
+                  className="toggle-visibility-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
+              <div id="new-password-hint" style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)', marginTop: '0.25rem' }}>
+                {PASSWORD_POLICY.description}
+              </div>
+              {passwordError && (
+                <div id="new-password-error" className="input-error-msg" role="alert">
+                  {passwordError}
+                </div>
+              )}
+            </div>
+
+            {/* Confirm New Password */}
+            <div className="input-group">
+              <label htmlFor="recover-confirm-password" className="input-label">
+                Confirm new password
+              </label>
+              <div className="input-wrapper">
+                <input
+                  ref={confirmPasswordInputRef}
+                  id="recover-confirm-password"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  className={`text-input input-has-toggle ${confirmPasswordError ? 'has-error' : ''}`}
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value)
+                    if (confirmPasswordError) setConfirmPasswordError(null)
+                  }}
+                  autoComplete="new-password"
+                  aria-invalid={Boolean(confirmPasswordError)}
+                  aria-describedby={confirmPasswordError ? 'confirm-password-error' : undefined}
+                />
+                <button
+                  type="button"
+                  className="toggle-visibility-btn"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-label={showConfirmPassword ? 'Hide password confirmation' : 'Show password confirmation'}
+                >
+                  {showConfirmPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
+              {confirmPasswordError && (
+                <div id="confirm-password-error" className="input-error-msg" role="alert">
+                  {confirmPasswordError}
+                </div>
+              )}
+            </div>
+
+            <button type="submit" className="submit-btn" style={{ marginTop: '0.5rem' }}>
+              Reset password
+            </button>
+
+            {/* Guidance for users without recovery codes */}
+            <div
+              style={{
+                marginTop: '1.25rem',
+                padding: '0.75rem',
+                backgroundColor: 'var(--color-warm-surface)',
+                border: '1px solid var(--color-warm-border)',
+                borderRadius: '6px',
+                fontSize: '0.8125rem',
+                lineHeight: 1.45,
+                color: 'var(--color-ink-muted)',
+              }}
+            >
+              <strong>Lost your password and all recovery codes?</strong> Self-service recovery is unavailable at this stage. Household administrators cannot reset adult passwords or bypass recovery.
+            </div>
+
+            <div className="form-footer">
+              <button
+                type="button"
+                className="inline-action-btn"
+                onClick={() => onNavigate('/login')}
+              >
+                Back to sign in
+              </button>
+            </div>
+          </form>
+        </div>
+      </main>
+    </div>
+  )
+}

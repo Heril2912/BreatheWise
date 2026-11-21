@@ -1,7 +1,11 @@
 import { useState, useRef, type FormEvent } from 'react'
 import './LoginPage.css'
 
-export function LoginPage() {
+interface LoginPageProps {
+  onNavigate: (route: string) => void
+}
+
+export function LoginPage({ onNavigate }: LoginPageProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -18,7 +22,6 @@ export function LoginPage() {
   const passwordInputRef = useRef<HTMLInputElement>(null)
 
   const validateEmail = (val: string): boolean => {
-    // Basic reliable email structure check
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim())
   }
 
@@ -225,14 +228,12 @@ export function LoginPage() {
               )}
             </div>
 
-            {/* Forgot Password Link */}
+            {/* Forgot Password Link - Real navigation to /recover */}
             <div className="forgot-password-row">
               <button
                 type="button"
                 className="inline-action-btn"
-                onClick={() =>
-                  setStatusMessage('Account recovery using recovery codes is coming in Phase 1A.2.')
-                }
+                onClick={() => onNavigate('/recover')}
               >
                 Forgot password?
               </button>
@@ -243,15 +244,13 @@ export function LoginPage() {
               Sign in
             </button>
 
-            {/* Bottom Secondary Action: Create Account */}
+            {/* Bottom Secondary Action: Create Account - Real navigation to /register */}
             <div className="form-footer">
               <span>New to BreatheWise?</span>
               <button
                 type="button"
                 className="inline-action-btn"
-                onClick={() =>
-                  setStatusMessage('Account registration is coming in Phase 1A.2.')
-                }
+                onClick={() => onNavigate('/register')}
               >
                 Create an account
               </button>
