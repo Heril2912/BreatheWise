@@ -8,29 +8,60 @@ import { OnboardingChoicePage } from '../features/onboarding/OnboardingChoicePag
 import { CreateHouseholdPage } from '../features/onboarding/CreateHouseholdPage'
 import { JoinHouseholdPage } from '../features/onboarding/JoinHouseholdPage'
 import { DevOnboardingFixturePage } from '../features/onboarding/DevOnboardingFixturePage'
+import { AdminDashboardPage } from '../features/household/AdminDashboardPage'
 
 export function App() {
   const [currentPath, setCurrentPath] = useState<string>(() => {
     return window.location.pathname || '/login'
   })
 
+  // Prefilled email for login, set upon successful registration
+  const [prefilledEmail, setPrefilledEmail] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search)
+    return params.get('email') || ''
+  })
+
   useEffect(() => {
     const handlePopState = () => {
       setCurrentPath(window.location.pathname || '/login')
+      const params = new URLSearchParams(window.location.search)
+      if (params.get('email')) {
+        setPrefilledEmail(params.get('email') || '')
+      }
     }
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
   }, [])
 
   const handleNavigate = (to: string) => {
+    // If navigating with query params, parse them
+    const [pathPart, queryPart] = to.split('?')
+    if (queryPart) {
+      const params = new URLSearchParams(queryPart)
+      const emailParam = params.get('email')
+      if (emailParam) {
+        setPrefilledEmail(emailParam)
+      }
+    }
     window.history.pushState({}, '', to)
-    setCurrentPath(to)
+    setCurrentPath(pathPart)
+  }
+
+  const handleRegisterSuccess = (registeredEmail: string) => {
+    setPrefilledEmail(registeredEmail)
+    window.history.pushState({}, '', `/login?email=${encodeURIComponent(registeredEmail)}`)
+    setCurrentPath('/login')
   }
 
   // Routing resolution:
   // Authentication Routes:
   if (currentPath === '/register') {
-    return <RegisterPage onNavigate={handleNavigate} />
+    return (
+      <RegisterPage
+        onNavigate={handleNavigate}
+        onRegisterSuccess={handleRegisterSuccess}
+      />
+    )
   }
 
   if (currentPath === '/recover') {
@@ -50,6 +81,17 @@ export function App() {
     return <JoinHouseholdPage onNavigate={handleNavigate} />
   }
 
+  // Household Administrator Dashboard (Phase 1A.4)
+  // Direct route: /household/admin
+  if (currentPath === '/household/admin') {
+    return (
+      <AdminDashboardPage
+        onNavigate={handleNavigate}
+        isFixture={import.meta.env.DEV}
+      />
+    )
+  }
+
   // Development Fixture Routes (Excluded from production builds):
   if (import.meta.env.DEV && currentPath === '/dev-recovery-codes') {
     return <DevRecoveryFixturePage onNavigate={handleNavigate} />
@@ -60,5 +102,11 @@ export function App() {
   }
 
   // Default: / and /login
-  return <LoginPage onNavigate={handleNavigate} />
+  return (
+    <LoginPage
+      key={prefilledEmail}
+      onNavigate={handleNavigate}
+      initialEmail={prefilledEmail}
+    />
+  )
 }

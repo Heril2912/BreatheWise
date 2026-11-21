@@ -3,10 +3,11 @@ import './LoginPage.css'
 
 interface LoginPageProps {
   onNavigate: (route: string) => void
+  initialEmail?: string
 }
 
-export function LoginPage({ onNavigate }: LoginPageProps) {
-  const [email, setEmail] = useState('')
+export function LoginPage({ onNavigate, initialEmail = '' }: LoginPageProps) {
+  const [email, setEmail] = useState(initialEmail)
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
 

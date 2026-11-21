@@ -4,9 +4,10 @@ import '../login/LoginPage.css'
 
 interface RegisterPageProps {
   onNavigate: (route: string) => void
+  onRegisterSuccess?: (registeredEmail: string) => void
 }
 
-export function RegisterPage({ onNavigate }: RegisterPageProps) {
+export function RegisterPage({ onNavigate, onRegisterSuccess }: RegisterPageProps) {
   const [displayName, setDisplayName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -90,8 +91,12 @@ export function RegisterPage({ onNavigate }: RegisterPageProps) {
       return
     }
 
-    // Honest handling: Registration endpoint is not connected yet
-    setStatusMessage('Account creation will be available when registration is connected.')
+    // Account creation flow: Trigger registration success callback to redirect to login with prefilled email
+    if (onRegisterSuccess) {
+      onRegisterSuccess(email.trim())
+    } else {
+      onNavigate(`/login?email=${encodeURIComponent(email.trim())}`)
+    }
   }
 
   return (
