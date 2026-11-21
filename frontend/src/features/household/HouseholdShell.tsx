@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect, type ReactNode } from 'react'
 import { getInitials } from '../../shared/formatters'
-import './AdminDashboardPage.css' // shared dashboard styling
+import { logoutUser } from '../../api/auth'
+import { AccountSecurityModal } from '../auth/AccountSecurityModal'
+import './AdminDashboardPage.css'
 
 export interface SharedHouseholdContext {
   id: string
@@ -15,7 +17,7 @@ export interface SharedUserContext {
 }
 
 interface HouseholdShellProps {
-  household: SharedHouseholdContext
+  household?: SharedHouseholdContext
   currentUser: SharedUserContext
   onNavigate: (route: string) => void
   activeNav?: 'overview'
@@ -25,7 +27,7 @@ interface HouseholdShellProps {
 }
 
 export function HouseholdShell({
-  household,
+  household = { id: 'default', name: 'My Household', timezone: 'UTC' },
   currentUser,
   onNavigate,
   isFixture = false,
@@ -33,12 +35,14 @@ export function HouseholdShell({
   children,
 }: HouseholdShellProps) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
+  const [securityModalOpen, setSecurityModalOpen] = useState(false)
   const accountMenuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setAccountMenuOpen(false)
+        setSecurityModalOpen(false)
       }
     }
     const handleClickOutside = (e: MouseEvent) => {
@@ -53,6 +57,16 @@ export function HouseholdShell({
       document.removeEventListener('mousedown', handleClickOutside)
     }
   }, [])
+
+  const handleSignOut = async () => {
+    setAccountMenuOpen(false)
+    try {
+      await logoutUser()
+    } catch {
+      // Proceed with navigation even if server fails
+    }
+    onNavigate('/login')
+  }
 
   const roleDisplay = currentUser.role === 'administrator' ? 'Household Administrator' : 'Adult Member'
 
@@ -139,8 +153,16 @@ export function HouseholdShell({
                   role="menuitem"
                   onClick={() => {
                     setAccountMenuOpen(false)
-                    onNavigate('/login')
+                    setSecurityModalOpen(true)
                   }}
+                >
+                  Account security
+                </button>
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  role="menuitem"
+                  onClick={handleSignOut}
                 >
                   Sign out
                 </button>
@@ -171,6 +193,15 @@ export function HouseholdShell({
           {children}
         </main>
       </div>
+
+      <AccountSecurityModal
+        isOpen={securityModalOpen}
+        onClose={() => setSecurityModalOpen(false)}
+        onSignOutAllComplete={() => {
+          setSecurityModalOpen(false)
+          onNavigate('/login')
+        }}
+      />
     </div>
   )
 }

@@ -1,11 +1,8 @@
+import sys
 from logging.config import fileConfig
-
-from sqlalchemy import pool
+from pathlib import Path
 
 from alembic import context
-
-import sys
-from pathlib import Path
 
 # Add backend directory to sys.path so app modules can be imported
 backend_dir = Path(__file__).resolve().parent.parent
@@ -23,11 +20,10 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Model metadata connection point:
-# When SQLAlchemy ORM models and DeclarativeBase are introduced, import the Base metadata here:
-# from app.core.database import Base # or module models
-# target_metadata = Base.metadata
-target_metadata = None
+import app.modules.identity.models  # noqa: F401
+from app.core.database import Base
+
+target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
@@ -62,9 +58,7 @@ def run_migrations_online() -> None:
 
     """
     with engine.connect() as connection:
-        context.configure(
-            connection=connection, target_metadata=target_metadata
-        )
+        context.configure(connection=connection, target_metadata=target_metadata)
 
         with context.begin_transaction():
             context.run_migrations()

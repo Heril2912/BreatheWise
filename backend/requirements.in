@@ -6,3 +6,4 @@ sqlalchemy
 alembic
 psycopg[binary]
 httpx
+argon2-cffi

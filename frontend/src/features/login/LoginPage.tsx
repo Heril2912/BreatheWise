@@ -1,34 +1,41 @@
-import { useState, useRef, type FormEvent } from 'react'
+import { useState, useRef, useEffect, type FormEvent } from 'react'
+import { loginUser, type UserProfile } from '../../api/auth'
 import './LoginPage.css'
 
 interface LoginPageProps {
   onNavigate: (route: string) => void
+  onLoginSuccess?: (user: UserProfile) => void
   initialEmail?: string
 }
 
-export function LoginPage({ onNavigate, initialEmail = '' }: LoginPageProps) {
+export function LoginPage({ onNavigate, onLoginSuccess, initialEmail = '' }: LoginPageProps) {
   const [email, setEmail] = useState(initialEmail)
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [isLoading, setIsLoading] = useState(false)
 
-  // Validation errors
+  // Validation & server errors
   const [emailError, setEmailError] = useState<string | null>(null)
   const [passwordError, setPasswordError] = useState<string | null>(null)
-
-  // Honest status feedback
-  const [statusMessage, setStatusMessage] = useState<string | null>(null)
+  const [serverError, setServerError] = useState<string | null>(null)
 
   // Element refs for accessible error focus
   const emailInputRef = useRef<HTMLInputElement>(null)
   const passwordInputRef = useRef<HTMLInputElement>(null)
 
+  useEffect(() => {
+    if (initialEmail && passwordInputRef.current) {
+      passwordInputRef.current.focus()
+    }
+  }, [initialEmail])
+
   const validateEmail = (val: string): boolean => {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim())
   }
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    setStatusMessage(null)
+    setServerError(null)
 
     let hasError = false
     let firstErrorField: 'email' | 'password' | null = null
@@ -46,7 +53,7 @@ export function LoginPage({ onNavigate, initialEmail = '' }: LoginPageProps) {
       setEmailError(null)
     }
 
-    // Password validation (required field check only; no arbitrary length requirements on login)
+    // Password validation
     if (!password) {
       setPasswordError('Please enter your password.')
       hasError = true
@@ -66,8 +73,22 @@ export function LoginPage({ onNavigate, initialEmail = '' }: LoginPageProps) {
       return
     }
 
-    // Honest handling: Authentication endpoint is not connected yet
-    setStatusMessage('Sign-in will be available after account setup is connected.')
+    setIsLoading(true)
+    try {
+      const response = await loginUser(email.trim(), password)
+      setPassword('')
+      if (onLoginSuccess) {
+        onLoginSuccess(response.user)
+      } else {
+        onNavigate('/onboarding/household')
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Invalid email or password.'
+      setServerError(message)
+      passwordInputRef.current?.focus()
+    } finally {
+      setIsLoading(false)
+    }
   }
 
   return (
@@ -112,7 +133,6 @@ export function LoginPage({ onNavigate, initialEmail = '' }: LoginPageProps) {
           </p>
         </div>
 
-        {/* Decorative subtle botanical/airflow SVG, hidden from screen readers */}
         <svg
           className="brand-art"
           viewBox="0 0 200 200"
@@ -149,18 +169,19 @@ export function LoginPage({ onNavigate, initialEmail = '' }: LoginPageProps) {
             <p className="form-subtitle">Sign in to your BreatheWise account.</p>
           </div>
 
-          {/* Honest submission or action status */}
-          {statusMessage && (
+          {/* Server Error Notice */}
+          {serverError && (
             <div
-              className={`status-banner ${
-                statusMessage.includes('available after account setup')
-                  ? 'status-banner-info'
-                  : 'status-banner-notice'
-              }`}
-              role="status"
+              className="status-banner status-banner-notice"
+              role="alert"
               aria-live="polite"
+              style={{
+                backgroundColor: '#fef2f2',
+                borderColor: '#fca5a5',
+                color: '#991b1b',
+              }}
             >
-              <span>{statusMessage}</span>
+              <span>{serverError}</span>
             </div>
           )}
 
@@ -180,6 +201,7 @@ export function LoginPage({ onNavigate, initialEmail = '' }: LoginPageProps) {
                   onChange={(e) => {
                     setEmail(e.target.value)
                     if (emailError) setEmailError(null)
+                    if (serverError) setServerError(null)
                   }}
                   autoComplete="username"
                   aria-invalid={Boolean(emailError)}
@@ -208,6 +230,7 @@ export function LoginPage({ onNavigate, initialEmail = '' }: LoginPageProps) {
                   onChange={(e) => {
                     setPassword(e.target.value)
                     if (passwordError) setPasswordError(null)
+                    if (serverError) setServerError(null)
                   }}
                   autoComplete="current-password"
                   aria-invalid={Boolean(passwordError)}
@@ -229,7 +252,7 @@ export function LoginPage({ onNavigate, initialEmail = '' }: LoginPageProps) {
               )}
             </div>
 
-            {/* Forgot Password Link - Real navigation to /recover */}
+            {/* Forgot Password Link */}
             <div className="forgot-password-row">
               <button
                 type="button"
@@ -241,11 +264,16 @@ export function LoginPage({ onNavigate, initialEmail = '' }: LoginPageProps) {
             </div>
 
             {/* Primary Sign In Button */}
-            <button type="submit" className="submit-btn">
-              Sign in
+            <button
+              type="submit"
+              className="submit-btn"
+              disabled={isLoading}
+              style={{ opacity: isLoading ? 0.7 : 1 }}
+            >
+              {isLoading ? 'Signing in...' : 'Sign in'}
             </button>
 
-            {/* Bottom Secondary Action: Create Account - Real navigation to /register */}
+            {/* Bottom Secondary Action: Create Account */}
             <div className="form-footer">
               <span>New to BreatheWise?</span>
               <button

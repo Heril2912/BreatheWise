@@ -1,5 +1,6 @@
 from pathlib import Path
-from pydantic import Field, SecretStr
+
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
@@ -13,11 +14,45 @@ class Settings(BaseSettings):
     DB_NAME: str = "breathewise"
     DB_USER: str = "breathewise_user"
     DB_PASSWORD: SecretStr = Field(default=SecretStr(""))
-    
+
     # Direct DATABASE_URL support if provided in env
     DATABASE_URL: str | None = None
-    
+
     FRONTEND_ORIGIN: str = "http://localhost:5173"
+
+    # Password policy: 8 characters for dev/testing, production requires min 15
+    PASSWORD_MIN_LENGTH: int = 8
+
+    # Session timeouts
+    SESSION_IDLE_TIMEOUT_SECONDS: int = 48 * 3600  # 48 hours
+    SESSION_ABSOLUTE_TIMEOUT_SECONDS: int = 14 * 86400  # 14 days
+
+    # Cookie security
+    SESSION_COOKIE_NAME: str = "bw_session"
+    CSRF_COOKIE_NAME: str = "bw_csrf"
+    COOKIE_SECURE: bool = False
+    COOKIE_SAMESITE: str = "lax"
+
+    SECRET_KEY: SecretStr = Field(
+        default=SecretStr("insecure-dev-secret-key-change-in-production")
+    )
+
+    @model_validator(mode="after")
+    def check_production_safety(self) -> Settings:
+        if self.APP_ENV == "production":
+            if self.PASSWORD_MIN_LENGTH < 15:
+                raise ValueError(
+                    f"Production safety guard: PASSWORD_MIN_LENGTH is {self.PASSWORD_MIN_LENGTH}, "
+                    "must be at least 15 in production."
+                )
+            if (
+                self.SECRET_KEY.get_secret_value()
+                == "insecure-dev-secret-key-change-in-production"
+            ):
+                raise ValueError(
+                    "Production safety guard: SECRET_KEY must be set securely in production."
+                )
+        return self
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,

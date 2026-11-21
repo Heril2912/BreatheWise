@@ -167,3 +167,6 @@ export function RecoveryCodePresentation({
     </div>
   )
 }
+
+
+export { RecoveryCodePresentation as RecoveryCodeCard }
