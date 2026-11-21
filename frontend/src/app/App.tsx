@@ -9,6 +9,7 @@ import { CreateHouseholdPage } from '../features/onboarding/CreateHouseholdPage'
 import { JoinHouseholdPage } from '../features/onboarding/JoinHouseholdPage'
 import { DevOnboardingFixturePage } from '../features/onboarding/DevOnboardingFixturePage'
 import { AdminDashboardPage } from '../features/household/AdminDashboardPage'
+import { MemberDashboardPage } from '../features/household/MemberDashboardPage'
 
 export function App() {
   const [currentPath, setCurrentPath] = useState<string>(() => {
@@ -86,6 +87,28 @@ export function App() {
   if (currentPath === '/household/admin') {
     return (
       <AdminDashboardPage
+        onNavigate={handleNavigate}
+        isFixture={import.meta.env.DEV}
+      />
+    )
+  }
+
+  // Adult Member Dashboard (Phase 1A.5)
+  // Direct route: /household/member
+  if (currentPath === '/household/member') {
+    return (
+      <MemberDashboardPage
+        onNavigate={handleNavigate}
+        isFixture={import.meta.env.DEV}
+      />
+    )
+  }
+
+  // Shared /dashboard Resolver Route:
+  // In development, defaults to the member dashboard or admin dashboard
+  if (currentPath === '/dashboard') {
+    return (
+      <MemberDashboardPage
         onNavigate={handleNavigate}
         isFixture={import.meta.env.DEV}
       />
