@@ -26,6 +26,8 @@ export interface HouseholdMemberViewModel {
 interface MemberDashboardPageProps {
   onNavigate: (route: string) => void
   data?: HouseholdMemberViewModel
+  availableHouseholds?: Array<{ id: string; name: string; timezone: string }>
+  onSelectHousehold?: (householdId: string) => void
   isFixture?: boolean
 }
 
@@ -63,11 +65,15 @@ const DEFAULT_MEMBER_FIXTURE: HouseholdMemberViewModel = {
 export function MemberDashboardPage({
   onNavigate,
   data = DEFAULT_MEMBER_FIXTURE,
+  availableHouseholds = [],
+  onSelectHousehold,
   isFixture = false,
 }: MemberDashboardPageProps) {
   return (
     <HouseholdShell
       household={data.household}
+      availableHouseholds={availableHouseholds}
+      onSelectHousehold={onSelectHousehold}
       currentUser={data.currentUser}
       onNavigate={onNavigate}
       isFixture={isFixture}

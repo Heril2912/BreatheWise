@@ -1,6 +1,13 @@
 import { useState, useEffect, useCallback } from 'react'
 import '../styles/main.css'
 import { getMe, type UserProfile } from '../api/auth'
+import {
+  getMyHouseholds,
+  getHouseholdMembers,
+  type HouseholdSummary,
+  type MemberDirectoryEntry,
+  type HouseholdDetailResponse,
+} from '../api/households'
 import { LoginPage } from '../features/login/LoginPage'
 import { RegisterPage } from '../features/auth/RegisterPage'
 import { RecoverPage } from '../features/auth/RecoverPage'
@@ -9,8 +16,8 @@ import { OnboardingChoicePage } from '../features/onboarding/OnboardingChoicePag
 import { CreateHouseholdPage } from '../features/onboarding/CreateHouseholdPage'
 import { JoinHouseholdPage } from '../features/onboarding/JoinHouseholdPage'
 import { DevOnboardingFixturePage } from '../features/onboarding/DevOnboardingFixturePage'
-import { AdminDashboardPage } from '../features/household/AdminDashboardPage'
-import { MemberDashboardPage } from '../features/household/MemberDashboardPage'
+import { AdminDashboardPage, type HouseholdAdminViewModel } from '../features/household/AdminDashboardPage'
+import { MemberDashboardPage, type HouseholdMemberViewModel } from '../features/household/MemberDashboardPage'
 
 export function App() {
   const [currentPath, setCurrentPath] = useState<string>(() => {
@@ -26,6 +33,12 @@ export function App() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null)
   const [isSessionLoading, setIsSessionLoading] = useState<boolean>(true)
 
+  // Household memberships context
+  const [myHouseholds, setMyHouseholds] = useState<HouseholdSummary[]>([])
+  const [activeHouseholdId, setActiveHouseholdId] = useState<string | null>(null)
+  const [householdMembers, setHouseholdMembers] = useState<MemberDirectoryEntry[]>([])
+  const [isHouseholdLoading, setIsHouseholdLoading] = useState<boolean>(false)
+
   const handleNavigate = useCallback((to: string) => {
     const [pathPart, queryPart] = to.split('?')
     if (queryPart) {
@@ -39,19 +52,60 @@ export function App() {
     setCurrentPath(pathPart)
   }, [])
 
+  // Refresh household list and active context
+  const refreshHouseholdContext = useCallback(async (preferredId?: string) => {
+    setIsHouseholdLoading(true)
+    try {
+      const res = await getMyHouseholds()
+      setMyHouseholds(res.households)
+      if (res.households.length > 0) {
+        // Resolve active household: preferred, or existing selected if still valid, or first one
+        let selected = res.households[0]
+        if (preferredId) {
+          const match = res.households.find((h) => h.id === preferredId)
+          if (match) selected = match
+        } else if (activeHouseholdId) {
+          const match = res.households.find((h) => h.id === activeHouseholdId)
+          if (match) selected = match
+        }
+        setActiveHouseholdId(selected.id)
+
+        // Fetch member directory for active household
+        try {
+          const membersRes = await getHouseholdMembers(selected.id)
+          setHouseholdMembers(membersRes.members)
+        } catch {
+          setHouseholdMembers([])
+        }
+      } else {
+        setActiveHouseholdId(null)
+        setHouseholdMembers([])
+      }
+    } catch {
+      setMyHouseholds([])
+      setActiveHouseholdId(null)
+      setHouseholdMembers([])
+    } finally {
+      setIsHouseholdLoading(false)
+    }
+  }, [activeHouseholdId])
+
   // Check active session on initial application load
   useEffect(() => {
     let isMounted = true
     getMe()
-      .then((data) => {
-        if (isMounted) {
-          setCurrentUser(data.user)
-          setIsSessionLoading(false)
-        }
+      .then(async (data) => {
+        if (!isMounted) return
+        setCurrentUser(data.user)
+        setIsSessionLoading(false)
+        await refreshHouseholdContext()
       })
       .catch(() => {
         if (isMounted) {
           setCurrentUser(null)
+          setMyHouseholds([])
+          setActiveHouseholdId(null)
+          setHouseholdMembers([])
           setIsSessionLoading(false)
         }
       })
@@ -59,7 +113,7 @@ export function App() {
     return () => {
       isMounted = false
     }
-  }, [])
+  }, [refreshHouseholdContext])
 
   useEffect(() => {
     const handlePopState = () => {
@@ -73,18 +127,43 @@ export function App() {
     return () => window.removeEventListener('popstate', handlePopState)
   }, [])
 
-  const handleLoginSuccess = (user: UserProfile) => {
+  const handleLoginSuccess = async (user: UserProfile) => {
     setCurrentUser(user)
-    // In Phase 1B, persistent household state is not yet present (Phase 1C)
-    // Authenticated users land on household onboarding
-    handleNavigate('/onboarding/household')
+    try {
+      const res = await getMyHouseholds()
+      setMyHouseholds(res.households)
+      if (res.households.length > 0) {
+        setActiveHouseholdId(res.households[0].id)
+        const membersRes = await getHouseholdMembers(res.households[0].id)
+        setHouseholdMembers(membersRes.members)
+        handleNavigate('/dashboard')
+      } else {
+        handleNavigate('/onboarding/household')
+      }
+    } catch {
+      handleNavigate('/onboarding/household')
+    }
   }
 
   const handleRegisterSuccess = (registeredEmail: string) => {
-    // User requested: redirect to /login and prefill the email
     setPrefilledEmail(registeredEmail)
     window.history.pushState({}, '', `/login?email=${encodeURIComponent(registeredEmail)}`)
     setCurrentPath('/login')
+  }
+
+  const handleHouseholdCreated = async (detail: HouseholdDetailResponse) => {
+    await refreshHouseholdContext(detail.household.id)
+    handleNavigate('/dashboard')
+  }
+
+  const handleSelectHousehold = async (hhId: string) => {
+    setActiveHouseholdId(hhId)
+    try {
+      const membersRes = await getHouseholdMembers(hhId)
+      setHouseholdMembers(membersRes.members)
+    } catch {
+      setHouseholdMembers([])
+    }
   }
 
   // Development-only Fixture Routes
@@ -116,7 +195,7 @@ export function App() {
     currentPath.startsWith('/household') ||
     currentPath === '/dashboard'
 
-  if (isSessionLoading && isProtectedRoute) {
+  if ((isSessionLoading || isHouseholdLoading) && isProtectedRoute) {
     return (
       <div
         style={{
@@ -130,7 +209,7 @@ export function App() {
           fontSize: '0.875rem',
         }}
       >
-        <span>Verifying secure session...</span>
+        <span>Verifying secure household context...</span>
       </div>
     )
   }
@@ -153,51 +232,109 @@ export function App() {
   }
 
   if (currentPath === '/onboarding/household/create') {
-    return <CreateHouseholdPage onNavigate={handleNavigate} />
+    return (
+      <CreateHouseholdPage
+        onNavigate={handleNavigate}
+        onHouseholdCreated={handleHouseholdCreated}
+      />
+    )
   }
 
   if (currentPath === '/onboarding/household/join') {
     return <JoinHouseholdPage onNavigate={handleNavigate} />
   }
 
-  // Live /dashboard route: If user has no active household, route to onboarding choice
-  if (currentPath === '/dashboard') {
-    // In dev mode only, if explicit dev fixture param or inspection is requested:
-    if (import.meta.env.DEV && window.location.search.includes('fixture=1')) {
-      return (
-        <MemberDashboardPage
-          onNavigate={handleNavigate}
-          isFixture={true}
-        />
-      )
+  // Explicit dev fixture routes
+  if (import.meta.env.DEV && window.location.search.includes('fixture=1')) {
+    if (currentPath === '/household/admin') {
+      return <AdminDashboardPage onNavigate={handleNavigate} isFixture={true} />
     }
-    // Live route honest boundary: Authenticated adult without household lands on onboarding
-    return <OnboardingChoicePage onNavigate={handleNavigate} />
+    return <MemberDashboardPage onNavigate={handleNavigate} isFixture={true} />
   }
 
-  // Direct dashboard inspection routes (dev fixture inspection)
-  if (currentPath === '/household/admin') {
-    if (import.meta.env.DEV) {
+  // Active household context resolution
+  const activeHousehold = myHouseholds.find((h) => h.id === activeHouseholdId)
+
+  // Live /dashboard and /household/* resolver
+  if (
+    currentPath === '/dashboard' ||
+    currentPath === '/household/admin' ||
+    currentPath === '/household/member'
+  ) {
+    // If authenticated adult has no active households, redirect to onboarding
+    if (!activeHousehold || myHouseholds.length === 0) {
+      return <OnboardingChoicePage onNavigate={handleNavigate} />
+    }
+
+    const availableContexts = myHouseholds.map((h) => ({
+      id: h.id,
+      name: h.name,
+      timezone: h.timezone,
+    }))
+
+    if (activeHousehold.role === 'administrator') {
+      const adminData: HouseholdAdminViewModel = {
+        household: {
+          id: activeHousehold.id,
+          name: activeHousehold.name,
+          timezone: activeHousehold.timezone,
+          createdAt: activeHousehold.created_at,
+        },
+        currentUser: {
+          id: currentUser?.id || '',
+          displayName: currentUser?.displayName || '',
+          role: 'administrator',
+        },
+        members: householdMembers.map((m) => ({
+          id: m.user_id,
+          displayName: m.display_name,
+          role: m.role,
+          isCurrentUser: m.is_current_user,
+          status: 'active',
+        })),
+      }
+
       return (
         <AdminDashboardPage
           onNavigate={handleNavigate}
-          isFixture={true}
+          data={adminData}
+          availableHouseholds={availableContexts}
+          onSelectHousehold={handleSelectHousehold}
+          isFixture={false}
         />
       )
-    }
-    return <OnboardingChoicePage onNavigate={handleNavigate} />
-  }
+    } else {
+      const memberData: HouseholdMemberViewModel = {
+        household: {
+          id: activeHousehold.id,
+          name: activeHousehold.name,
+          timezone: activeHousehold.timezone,
+          createdAt: activeHousehold.created_at,
+        },
+        currentUser: {
+          id: currentUser?.id || '',
+          displayName: currentUser?.displayName || '',
+          role: 'member',
+        },
+        members: householdMembers.map((m) => ({
+          id: m.user_id,
+          displayName: m.display_name,
+          role: m.role,
+          isCurrentUser: m.is_current_user,
+          status: 'active',
+        })),
+      }
 
-  if (currentPath === '/household/member') {
-    if (import.meta.env.DEV) {
       return (
         <MemberDashboardPage
           onNavigate={handleNavigate}
-          isFixture={true}
+          data={memberData}
+          availableHouseholds={availableContexts}
+          onSelectHousehold={handleSelectHousehold}
+          isFixture={false}
         />
       )
     }
-    return <OnboardingChoicePage onNavigate={handleNavigate} />
   }
 
   // Default: / and /login

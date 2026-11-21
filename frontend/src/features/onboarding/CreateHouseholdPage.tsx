@@ -1,28 +1,36 @@
 import { useState, useRef, type FormEvent } from 'react'
 import { COMMON_TIMEZONES, getBrowserTimeZone } from '../../shared/timezones'
+import { createHousehold, type HouseholdDetailResponse } from '../../api/households'
 import '../login/LoginPage.css'
 import './Onboarding.css'
 
 interface CreateHouseholdPageProps {
   onNavigate: (route: string) => void
+  onHouseholdCreated?: (res: HouseholdDetailResponse) => void
 }
 
 export const HOUSEHOLD_NAME_LIMIT = 120
 
-export function CreateHouseholdPage({ onNavigate }: CreateHouseholdPageProps) {
+export function CreateHouseholdPage({
+  onNavigate,
+  onHouseholdCreated,
+}: CreateHouseholdPageProps) {
   const [householdName, setHouseholdName] = useState('')
   const [timezone, setTimezone] = useState(() => getBrowserTimeZone())
 
   const [nameError, setNameError] = useState<string | null>(null)
   const [timezoneError, setTimezoneError] = useState<string | null>(null)
+  const [serverError, setServerError] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const [statusMessage, setStatusMessage] = useState<string | null>(null)
+  // Generate an idempotency key per form session/attempt to safely retry uncertain submissions
+  const [idempotencyKey] = useState(() => `hh-create-${window.crypto?.randomUUID ? window.crypto.randomUUID() : 'session'}`)
   const nameInputRef = useRef<HTMLInputElement>(null)
   const timezoneSelectRef = useRef<HTMLSelectElement>(null)
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    setStatusMessage(null)
+    setServerError(null)
 
     let hasError = false
     let firstErrorField: 'name' | 'timezone' | null = null
@@ -54,8 +62,24 @@ export function CreateHouseholdPage({ onNavigate }: CreateHouseholdPageProps) {
       return
     }
 
-    // Honest handling: Backend endpoint is not connected yet
-    setStatusMessage('Household creation will be available when household setup is connected.')
+    setIsSubmitting(true)
+    try {
+      const res = await createHousehold(
+        { name: trimmedName, timezone },
+        idempotencyKey
+      )
+      if (onHouseholdCreated) {
+        onHouseholdCreated(res)
+      } else {
+        onNavigate('/dashboard')
+      }
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Household creation failed. Please try again.'
+      setServerError(message)
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   return (
@@ -138,9 +162,19 @@ export function CreateHouseholdPage({ onNavigate }: CreateHouseholdPageProps) {
             </p>
           </div>
 
-          {statusMessage && (
-            <div className="status-banner status-banner-info" role="status" aria-live="polite">
-              <span>{statusMessage}</span>
+          {serverError && (
+            <div
+              className="status-banner status-banner-notice"
+              role="alert"
+              aria-live="polite"
+              style={{
+                backgroundColor: '#fef2f2',
+                borderColor: '#fca5a5',
+                color: '#991b1b',
+                marginBottom: '1rem',
+              }}
+            >
+              <span>{serverError}</span>
             </div>
           )}
 
@@ -160,6 +194,7 @@ export function CreateHouseholdPage({ onNavigate }: CreateHouseholdPageProps) {
                   onChange={(e) => {
                     setHouseholdName(e.target.value)
                     if (nameError) setNameError(null)
+                    if (serverError) setServerError(null)
                   }}
                   placeholder="e.g. Greenwood Home, The Sharma Residence"
                   maxLength={HOUSEHOLD_NAME_LIMIT}
@@ -168,7 +203,14 @@ export function CreateHouseholdPage({ onNavigate }: CreateHouseholdPageProps) {
                   aria-describedby={nameError ? 'household-name-error' : 'household-name-hint'}
                 />
               </div>
-              <div id="household-name-hint" style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)', marginTop: '0.25rem' }}>
+              <div
+                id="household-name-hint"
+                style={{
+                  fontSize: '0.75rem',
+                  color: 'var(--color-ink-muted)',
+                  marginTop: '0.25rem',
+                }}
+              >
                 You can change this anytime. It does not need to be a unique public identifier.
               </div>
               {nameError && (
@@ -192,11 +234,11 @@ export function CreateHouseholdPage({ onNavigate }: CreateHouseholdPageProps) {
                   onChange={(e) => {
                     setTimezone(e.target.value)
                     if (timezoneError) setTimezoneError(null)
+                    if (serverError) setServerError(null)
                   }}
                   aria-invalid={Boolean(timezoneError)}
                   aria-describedby={timezoneError ? 'timezone-error' : 'timezone-hint'}
                 >
-                  {/* Ensure user's detected timezone appears even if not in common list */}
                   {!COMMON_TIMEZONES.some((tz) => tz.value === timezone) && timezone && (
                     <option value={timezone}>{timezone} (Detected)</option>
                   )}
@@ -207,7 +249,14 @@ export function CreateHouseholdPage({ onNavigate }: CreateHouseholdPageProps) {
                   ))}
                 </select>
               </div>
-              <div id="timezone-hint" style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)', marginTop: '0.25rem' }}>
+              <div
+                id="timezone-hint"
+                style={{
+                  fontSize: '0.75rem',
+                  color: 'var(--color-ink-muted)',
+                  marginTop: '0.25rem',
+                }}
+              >
                 Used for coordinating daily routines and air quality action timing. Location permission is never requested.
               </div>
               {timezoneError && (
@@ -217,8 +266,13 @@ export function CreateHouseholdPage({ onNavigate }: CreateHouseholdPageProps) {
               )}
             </div>
 
-            <button type="submit" className="submit-btn" style={{ marginTop: '0.75rem' }}>
-              Create household
+            <button
+              type="submit"
+              className="submit-btn"
+              style={{ marginTop: '0.75rem', opacity: isSubmitting ? 0.7 : 1 }}
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? 'Creating household...' : 'Create household'}
             </button>
 
             <div className="form-footer">

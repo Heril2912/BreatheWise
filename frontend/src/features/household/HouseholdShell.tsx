@@ -18,6 +18,8 @@ export interface SharedUserContext {
 
 interface HouseholdShellProps {
   household?: SharedHouseholdContext
+  availableHouseholds?: SharedHouseholdContext[]
+  onSelectHousehold?: (householdId: string) => void
   currentUser: SharedUserContext
   onNavigate: (route: string) => void
   activeNav?: 'overview'
@@ -28,6 +30,8 @@ interface HouseholdShellProps {
 
 export function HouseholdShell({
   household = { id: 'default', name: 'My Household', timezone: 'UTC' },
+  availableHouseholds = [],
+  onSelectHousehold,
   currentUser,
   onNavigate,
   isFixture = false,
@@ -35,19 +39,25 @@ export function HouseholdShell({
   children,
 }: HouseholdShellProps) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
+  const [householdMenuOpen, setHouseholdMenuOpen] = useState(false)
   const [securityModalOpen, setSecurityModalOpen] = useState(false)
   const accountMenuRef = useRef<HTMLDivElement>(null)
+  const householdMenuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setAccountMenuOpen(false)
+        setHouseholdMenuOpen(false)
         setSecurityModalOpen(false)
       }
     }
     const handleClickOutside = (e: MouseEvent) => {
       if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
         setAccountMenuOpen(false)
+      }
+      if (householdMenuRef.current && !householdMenuRef.current.contains(e.target as Node)) {
+        setHouseholdMenuOpen(false)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
@@ -69,6 +79,7 @@ export function HouseholdShell({
   }
 
   const roleDisplay = currentUser.role === 'administrator' ? 'Household Administrator' : 'Adult Member'
+  const hasMultipleHouseholds = availableHouseholds.length > 1
 
   return (
     <div className="admin-layout">
@@ -119,9 +130,65 @@ export function HouseholdShell({
       <div className="admin-main">
         {/* Top Header Bar */}
         <header className="admin-topbar">
-          <div className="topbar-household-badge">
+          {/* Household Context / Selector */}
+          <div className="topbar-household-badge" ref={householdMenuRef} style={{ position: 'relative' }}>
             <span className="household-pill">Household</span>
-            <span className="household-name-display">{household.name}</span>
+            {hasMultipleHouseholds ? (
+              <button
+                type="button"
+                className="household-name-display"
+                onClick={() => setHouseholdMenuOpen((prev) => !prev)}
+                aria-expanded={householdMenuOpen}
+                aria-haspopup="true"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.375rem',
+                  font: 'inherit',
+                  padding: 0,
+                }}
+              >
+                <span>{household.name}</span>
+                <span style={{ fontSize: '0.625rem', color: 'var(--color-ink-muted)' }}>▼</span>
+              </button>
+            ) : (
+              <span className="household-name-display">{household.name}</span>
+            )}
+
+            {householdMenuOpen && hasMultipleHouseholds && (
+              <div
+                className="account-dropdown"
+                role="menu"
+                style={{ top: '100%', left: 0, marginTop: '0.5rem', minWidth: '200px' }}
+              >
+                <div className="dropdown-user-info">
+                  <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-ink-muted)' }}>
+                    Switch Household
+                  </div>
+                </div>
+                {availableHouseholds.map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    className="dropdown-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setHouseholdMenuOpen(false)
+                      if (onSelectHousehold) onSelectHousehold(h.id)
+                    }}
+                    style={{
+                      fontWeight: h.id === household.id ? 600 : 400,
+                      color: h.id === household.id ? 'var(--color-primary)' : 'inherit',
+                    }}
+                  >
+                    {h.name}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Account Menu */}

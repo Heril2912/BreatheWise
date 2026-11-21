@@ -121,16 +121,6 @@ export function OnboardingChoicePage({ onNavigate }: OnboardingChoicePageProps) 
               </p>
             </button>
           </div>
-
-          <div className="form-footer">
-            <button
-              type="button"
-              className="inline-action-btn"
-              onClick={() => onNavigate('/login')}
-            >
-              ← Back to sign in
-            </button>
-          </div>
         </div>
       </main>
     </div>

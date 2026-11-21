@@ -22,7 +22,7 @@ export interface HouseholdAdminViewModel {
     isCurrentUser: boolean
     status: 'active'
   }>
-  invitations: Array<{
+  invitations?: Array<{
     id: string
     label: string
     createdAt: string
@@ -34,6 +34,8 @@ export interface HouseholdAdminViewModel {
 interface AdminDashboardPageProps {
   onNavigate: (route: string) => void
   data?: HouseholdAdminViewModel
+  availableHouseholds?: Array<{ id: string; name: string; timezone: string }>
+  onSelectHousehold?: (householdId: string) => void
   isFixture?: boolean
 }
 
@@ -80,6 +82,8 @@ const DEFAULT_FIXTURE_DATA: HouseholdAdminViewModel = {
 export function AdminDashboardPage({
   onNavigate,
   data = DEFAULT_FIXTURE_DATA,
+  availableHouseholds = [],
+  onSelectHousehold,
   isFixture = false,
 }: AdminDashboardPageProps) {
   const [inviteModalOpen, setInviteModalOpen] = useState(false)
@@ -90,6 +94,8 @@ export function AdminDashboardPage({
   return (
     <HouseholdShell
       household={data.household}
+      availableHouseholds={availableHouseholds}
+      onSelectHousehold={onSelectHousehold}
       currentUser={data.currentUser}
       onNavigate={onNavigate}
       isFixture={isFixture}
@@ -190,11 +196,11 @@ export function AdminDashboardPage({
         <section className="dashboard-card" aria-labelledby="invitations-heading">
           <div className="card-header-row">
             <h2 id="invitations-heading" className="card-heading">
-              Pending invitations ({data.invitations.length})
+              Pending invitations ({data.invitations ? data.invitations.length : 0})
             </h2>
           </div>
 
-          {data.invitations.length > 0 ? (
+          {isFixture && data.invitations && data.invitations.length > 0 ? (
             <div className="members-list" role="list">
               {data.invitations.map((inv) => (
                 <div key={inv.id} className="invitation-row" role="listitem">
@@ -207,8 +213,8 @@ export function AdminDashboardPage({
               ))}
             </div>
           ) : (
-            <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--color-ink-muted)' }}>
-              No pending invitations.
+            <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--color-ink-muted)', lineHeight: 1.5 }}>
+              Invitation generation and delivery services will connect in Phase 1C.2.
             </p>
           )}
         </section>
@@ -278,8 +284,8 @@ export function AdminDashboardPage({
             <h2 id="invite-modal-title" style={{ margin: '0 0 0.5rem 0', fontSize: '1.25rem', color: 'var(--color-ink-primary)' }}>
               Invite an adult member
             </h2>
-            <p style={{ margin: '0 0 1.25rem 0', fontSize: '0.875rem', color: 'var(--color-ink-secondary)' }}>
-              Invitation generation and delivery will be available when member invitation services are connected in Phase 1B/1C.
+            <p style={{ margin: '0 0 1.25rem 0', fontSize: '0.875rem', color: 'var(--color-ink-secondary)', lineHeight: 1.5 }}>
+              Invitation generation and delivery services connect in Phase 1C.2.
             </p>
 
             <button
