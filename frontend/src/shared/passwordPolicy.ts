@@ -10,9 +10,9 @@
  */
 
 export const PASSWORD_POLICY = {
-  minLength: 15,
+  minLength: 8,
   maxLength: 128,
-  description: 'Use at least 15 characters. Spaces, numbers, and symbols are welcome.',
+  description: 'Use at least 8 characters. Spaces, numbers, and symbols are welcome.',
 }
 
 export function validatePassword(password: string): { valid: boolean; error?: string } {

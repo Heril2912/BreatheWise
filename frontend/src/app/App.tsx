@@ -4,10 +4,13 @@ import { LoginPage } from '../features/login/LoginPage'
 import { RegisterPage } from '../features/auth/RegisterPage'
 import { RecoverPage } from '../features/auth/RecoverPage'
 import { DevRecoveryFixturePage } from '../features/auth/DevRecoveryFixturePage'
+import { OnboardingChoicePage } from '../features/onboarding/OnboardingChoicePage'
+import { CreateHouseholdPage } from '../features/onboarding/CreateHouseholdPage'
+import { JoinHouseholdPage } from '../features/onboarding/JoinHouseholdPage'
+import { DevOnboardingFixturePage } from '../features/onboarding/DevOnboardingFixturePage'
 
 export function App() {
   const [currentPath, setCurrentPath] = useState<string>(() => {
-    // Read initial path safely
     return window.location.pathname || '/login'
   })
 
@@ -25,10 +28,7 @@ export function App() {
   }
 
   // Routing resolution:
-  // / and /login -> LoginPage
-  // /register -> RegisterPage
-  // /recover -> RecoverPage
-  // /dev-recovery-codes -> DevRecoveryFixturePage (Development fixture only)
+  // Authentication Routes:
   if (currentPath === '/register') {
     return <RegisterPage onNavigate={handleNavigate} />
   }
@@ -37,11 +37,28 @@ export function App() {
     return <RecoverPage onNavigate={handleNavigate} />
   }
 
-  // Development fixture route for inspecting recovery-code presentation
-  // Only accessible in dev mode (import.meta.env.DEV)
+  // Household Onboarding Routes:
+  if (currentPath === '/onboarding/household') {
+    return <OnboardingChoicePage onNavigate={handleNavigate} />
+  }
+
+  if (currentPath === '/onboarding/household/create') {
+    return <CreateHouseholdPage onNavigate={handleNavigate} />
+  }
+
+  if (currentPath === '/onboarding/household/join') {
+    return <JoinHouseholdPage onNavigate={handleNavigate} />
+  }
+
+  // Development Fixture Routes (Excluded from production builds):
   if (import.meta.env.DEV && currentPath === '/dev-recovery-codes') {
     return <DevRecoveryFixturePage onNavigate={handleNavigate} />
   }
 
+  if (import.meta.env.DEV && currentPath === '/dev-onboarding-fixture') {
+    return <DevOnboardingFixturePage onNavigate={handleNavigate} />
+  }
+
+  // Default: / and /login
   return <LoginPage onNavigate={handleNavigate} />
 }
