@@ -2,6 +2,10 @@
  * BreatheWise Authentication & Session API Client
  */
 
+import { apiClient, getCsrfToken, ApiError, type ApiClientOptions } from './client'
+
+export { getCsrfToken, ApiError }
+
 export interface UserProfile {
   id: string
   displayName: string
@@ -31,70 +35,19 @@ export interface RegenerateCodesResponse {
 
 const API_BASE = '/api/v1/auth'
 
-function getCookie(name: string): string | null {
-  const value = `; ${document.cookie}`
-  const parts = value.split(`; ${name}=`)
-  if (parts.length === 2) {
-    return parts.pop()?.split(';').shift() || null
-  }
-  return null
-}
-
-export function getCsrfToken(): string | null {
-  return getCookie('bw_csrf')
-}
-
-async function request<T>(
+async function authRequest<T>(
   endpoint: string,
-  options: RequestInit = {}
+  options: ApiClientOptions = {}
 ): Promise<T> {
-  const headers = new Headers(options.headers || {})
-  if (!headers.has('Content-Type') && options.body) {
-    headers.set('Content-Type', 'application/json')
-  }
-
-  // Include CSRF token on mutating requests
-  const method = (options.method || 'GET').toUpperCase()
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-    const csrf = getCsrfToken()
-    if (csrf) {
-      headers.set('X-CSRF-Token', csrf)
-    }
-  }
-
-  const response = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers,
-    credentials: 'include', // Ensure cookies are sent and received
-  })
-
-  if (!response.ok) {
-    let errorMessage = 'An unexpected error occurred.'
-    try {
-      const errorData = await response.json()
-      if (errorData.detail) {
-        if (typeof errorData.detail === 'string') {
-          errorMessage = errorData.detail
-        } else if (Array.isArray(errorData.detail)) {
-          errorMessage = errorData.detail.map((d: { msg?: string }) => d.msg).filter(Boolean).join(' ') || errorMessage
-        }
-      }
-    } catch {
-      // Fallback to HTTP status text
-      errorMessage = response.statusText || errorMessage
-    }
-    throw new Error(errorMessage)
-  }
-
-  return response.json() as Promise<T>
+  return apiClient<T>(`${API_BASE}${endpoint}`, options)
 }
 
-export async function fetchCsrfToken(): Promise<{ csrf_token: string }> {
-  return request<{ csrf_token: string }>('/csrf')
+export async function fetchCsrfToken(signal?: AbortSignal): Promise<{ csrf_token: string }> {
+  return authRequest<{ csrf_token: string }>('/csrf', { signal })
 }
 
-export async function getMe(): Promise<AuthSuccessResponse> {
-  const data = await request<{
+export async function getMe(signal?: AbortSignal): Promise<AuthSuccessResponse> {
+  const data = await authRequest<{
     user: {
       id: string
       display_name: string
@@ -103,7 +56,7 @@ export async function getMe(): Promise<AuthSuccessResponse> {
       recovery_codes_acknowledged: boolean
     }
     active_household: null
-  }>('/me')
+  }>('/me', { signal })
 
   return {
     user: {
@@ -120,16 +73,16 @@ export async function getMe(): Promise<AuthSuccessResponse> {
 export async function registerUser(
   displayName: string,
   email: string,
-  password: string
+  password: string,
+  signal?: AbortSignal
 ): Promise<RegisterResponse> {
-  // Ensure we have a fresh CSRF cookie if possible
   try {
-    await fetchCsrfToken()
+    await fetchCsrfToken(signal)
   } catch {
     // Continue even if preflight fails
   }
 
-  const data = await request<{
+  const data = await authRequest<{
     user: {
       id: string
       display_name: string
@@ -145,6 +98,7 @@ export async function registerUser(
       email,
       password,
     }),
+    signal,
   })
 
   return {
@@ -161,15 +115,16 @@ export async function registerUser(
 
 export async function loginUser(
   email: string,
-  password: string
+  password: string,
+  signal?: AbortSignal
 ): Promise<AuthSuccessResponse> {
   try {
-    await fetchCsrfToken()
+    await fetchCsrfToken(signal)
   } catch {
     // Continue
   }
 
-  const data = await request<{
+  const data = await authRequest<{
     user: {
       id: string
       display_name: string
@@ -181,6 +136,7 @@ export async function loginUser(
   }>('/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
+    signal,
   })
 
   return {
@@ -195,48 +151,56 @@ export async function loginUser(
   }
 }
 
-export async function logoutUser(): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>('/logout', {
+export async function logoutUser(signal?: AbortSignal): Promise<ActionSuccessResponse> {
+  return authRequest<ActionSuccessResponse>('/logout', {
     method: 'POST',
+    signal,
   })
 }
 
 export async function logoutAllUser(
-  currentPassword: string
+  currentPassword: string,
+  signal?: AbortSignal
 ): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>('/logout-all', {
+  return authRequest<ActionSuccessResponse>('/logout-all', {
     method: 'POST',
     body: JSON.stringify({ current_password: currentPassword }),
+    signal,
   })
 }
 
 export async function changePassword(
   currentPassword: string,
-  newPassword: string
+  newPassword: string,
+  signal?: AbortSignal
 ): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>('/password/change', {
+  return authRequest<ActionSuccessResponse>('/password/change', {
     method: 'POST',
     body: JSON.stringify({
       current_password: currentPassword,
       new_password: newPassword,
     }),
+    signal,
   })
 }
 
-export async function acknowledgeRecoveryCodes(): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>('/recovery-codes/acknowledge', {
+export async function acknowledgeRecoveryCodes(signal?: AbortSignal): Promise<ActionSuccessResponse> {
+  return authRequest<ActionSuccessResponse>('/recovery-codes/acknowledge', {
     method: 'POST',
+    signal,
   })
 }
 
 export async function regenerateRecoveryCodes(
-  currentPassword: string
+  currentPassword: string,
+  signal?: AbortSignal
 ): Promise<RegenerateCodesResponse> {
-  const data = await request<{ recovery_codes: string[] }>(
+  const data = await authRequest<{ recovery_codes: string[] }>(
     '/recovery-codes/regenerate',
     {
       method: 'POST',
       body: JSON.stringify({ current_password: currentPassword }),
+      signal,
     }
   )
   return { recoveryCodes: data.recovery_codes }
@@ -245,14 +209,16 @@ export async function regenerateRecoveryCodes(
 export async function recoverUser(
   email: string,
   recoveryCode: string,
-  newPassword: string
+  newPassword: string,
+  signal?: AbortSignal
 ): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>('/recover', {
+  return authRequest<ActionSuccessResponse>('/recover', {
     method: 'POST',
     body: JSON.stringify({
       email,
       recovery_code: recoveryCode,
       new_password: newPassword,
     }),
+    signal,
   })
 }

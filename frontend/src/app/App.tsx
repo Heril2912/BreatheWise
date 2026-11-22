@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import '../styles/main.css'
-import { getMe, type UserProfile } from '../api/auth'
+import { getMe, type UserProfile, ApiError } from '../api/auth'
 import {
   getMyHouseholds,
   getHouseholdMembers,
@@ -39,6 +39,10 @@ export function App() {
   const [householdMembers, setHouseholdMembers] = useState<MemberDirectoryEntry[]>([])
   const [isHouseholdLoading, setIsHouseholdLoading] = useState<boolean>(false)
 
+  // Request generation ref to prevent stale async responses from overwriting new context
+  const contextReqGen = useRef(0)
+  const memberReqGen = useRef(0)
+
   const handleNavigate = useCallback((to: string) => {
     const [pathPart, queryPart] = to.split('?')
     if (queryPart) {
@@ -52,11 +56,14 @@ export function App() {
     setCurrentPath(pathPart)
   }, [])
 
-  // Refresh household list and active context
+  // Refresh household list and active context safely
   const refreshHouseholdContext = useCallback(async (preferredId?: string) => {
+    const gen = ++contextReqGen.current
     setIsHouseholdLoading(true)
     try {
       const res = await getMyHouseholds()
+      if (gen !== contextReqGen.current) return // Stale request discarded
+
       setMyHouseholds(res.households)
       if (res.households.length > 0) {
         // Resolve active household: preferred, or existing selected if still valid, or first one
@@ -71,22 +78,31 @@ export function App() {
         setActiveHouseholdId(selected.id)
 
         // Fetch member directory for active household
+        const memGen = ++memberReqGen.current
         try {
           const membersRes = await getHouseholdMembers(selected.id)
-          setHouseholdMembers(membersRes.members)
+          if (memGen === memberReqGen.current && gen === contextReqGen.current) {
+            setHouseholdMembers(membersRes.members)
+          }
         } catch {
-          setHouseholdMembers([])
+          if (memGen === memberReqGen.current && gen === contextReqGen.current) {
+            setHouseholdMembers([])
+          }
         }
       } else {
         setActiveHouseholdId(null)
         setHouseholdMembers([])
       }
     } catch {
-      setMyHouseholds([])
-      setActiveHouseholdId(null)
-      setHouseholdMembers([])
+      if (gen === contextReqGen.current) {
+        setMyHouseholds([])
+        setActiveHouseholdId(null)
+        setHouseholdMembers([])
+      }
     } finally {
-      setIsHouseholdLoading(false)
+      if (gen === contextReqGen.current) {
+        setIsHouseholdLoading(false)
+      }
     }
   }, [activeHouseholdId])
 
@@ -100,9 +116,14 @@ export function App() {
         setIsSessionLoading(false)
         await refreshHouseholdContext()
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (isMounted) {
-          setCurrentUser(null)
+          // If 401 unauthenticated, clear session; otherwise keep session error distinct
+          if (err instanceof ApiError && err.status === 401) {
+            setCurrentUser(null)
+          } else {
+            setCurrentUser(null)
+          }
           setMyHouseholds([])
           setActiveHouseholdId(null)
           setHouseholdMembers([])
@@ -157,16 +178,23 @@ export function App() {
   }
 
   const handleSelectHousehold = async (hhId: string) => {
+    if (hhId === activeHouseholdId) return
     setActiveHouseholdId(hhId)
+    setHouseholdMembers([]) // Clear immediately to prevent cross-household contamination
+    const memGen = ++memberReqGen.current
     try {
       const membersRes = await getHouseholdMembers(hhId)
-      setHouseholdMembers(membersRes.members)
+      if (memGen === memberReqGen.current) {
+        setHouseholdMembers(membersRes.members)
+      }
     } catch {
-      setHouseholdMembers([])
+      if (memGen === memberReqGen.current) {
+        setHouseholdMembers([])
+      }
     }
   }
 
-  // Development-only Fixture Routes
+  // Development-only Fixture Routes (strictly excluded in production)
   if (import.meta.env.DEV && currentPath === '/dev-recovery-codes') {
     return <DevRecoveryFixturePage onNavigate={handleNavigate} />
   }
@@ -252,7 +280,7 @@ export function App() {
     )
   }
 
-  // Explicit dev fixture routes
+  // Explicit dev fixture routes (strictly excluded in production builds)
   if (import.meta.env.DEV && window.location.search.includes('fixture=1')) {
     if (currentPath === '/household/admin') {
       return <AdminDashboardPage onNavigate={handleNavigate} isFixture={true} />

@@ -9,6 +9,7 @@ import {
   respondToGuardianInvitation,
   type GuardianInvitationReviewResponse,
 } from '../../api/households'
+import { ApiError } from '../../api/client'
 import './AdminDashboardPage.css'
 
 export interface HouseholdMemberViewModel {
@@ -105,35 +106,58 @@ export function MemberDashboardPage({
   // Ref for focus restoration after modal
   const lastModalTriggerRef = useRef<HTMLButtonElement | null>(null)
 
+  // Request generation ref for race isolation
+  const guardianReqGen = useRef(0)
+  const abortControllerRef = useRef<AbortController | null>(null)
+
   const fetchGuardianInvitations = useCallback(async () => {
     if (isFixture) return
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+    }
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    const currentGen = ++guardianReqGen.current
+
     setIsLoadingGuardianInvs(true)
     setGuardianInvsError(null)
     try {
-      const res = await getMyPendingGuardianInvitations(data.household.id)
-      setPendingGuardianInvs(res.invitations)
+      const res = await getMyPendingGuardianInvitations(data.household.id, controller.signal)
+      if (currentGen === guardianReqGen.current) {
+        setPendingGuardianInvs(res.invitations)
+      }
     } catch (err: unknown) {
-      setPendingGuardianInvs([])
-      setGuardianInvsError(
-        err instanceof Error ? err.message : 'Unable to check guardian invitations.'
-      )
+      if (err instanceof ApiError && err.isAborted) return
+      if (currentGen === guardianReqGen.current) {
+        setPendingGuardianInvs([])
+        setGuardianInvsError(
+          err instanceof Error ? err.message : 'Unable to check guardian invitations.'
+        )
+      }
     } finally {
-      setIsLoadingGuardianInvs(false)
+      if (currentGen === guardianReqGen.current) {
+        setIsLoadingGuardianInvs(false)
+      }
     }
   }, [data.household.id, isFixture])
 
   useEffect(() => {
     let ignore = false
     if (!isFixture) {
-      getMyPendingGuardianInvitations(data.household.id)
+      const controller = new AbortController()
+      abortControllerRef.current = controller
+      const currentGen = ++guardianReqGen.current
+
+      getMyPendingGuardianInvitations(data.household.id, controller.signal)
         .then((res) => {
-          if (!ignore) {
+          if (!ignore && currentGen === guardianReqGen.current) {
             setPendingGuardianInvs(res.invitations)
             setIsLoadingGuardianInvs(false)
           }
         })
         .catch((err: unknown) => {
-          if (!ignore) {
+          if (err instanceof ApiError && err.isAborted) return
+          if (!ignore && currentGen === guardianReqGen.current) {
             setPendingGuardianInvs([])
             setGuardianInvsError(
               err instanceof Error ? err.message : 'Unable to check guardian invitations.'
@@ -144,6 +168,9 @@ export function MemberDashboardPage({
     }
     return () => {
       ignore = true
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort()
+      }
     }
   }, [data.household.id, isFixture])
 

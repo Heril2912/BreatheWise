@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, type FormEvent } from 'react'
+import { useState, useEffect, useCallback, useRef, type FormEvent } from 'react'
 import {
   getChildProfiles,
   createChildProfile,
@@ -14,6 +14,7 @@ import {
   type GuardianInvitationReviewResponse,
   type MemberDirectoryEntry,
 } from '../../api/households'
+import { ApiError } from '../../api/client'
 import { getInitials } from '../../shared/formatters'
 import '../household/AdminDashboardPage.css'
 
@@ -76,41 +77,64 @@ export function ManagedProfilesSection({
   // Response to pending invitations
   const [respondingInvId, setRespondingInvId] = useState<string | null>(null)
 
+  // Request race isolation guards
+  const profileReqGen = useRef(0)
+  const abortControllerRef = useRef<AbortController | null>(null)
+
   const loadData = useCallback(async () => {
     if (isFixture) return
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+    }
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    const currentGen = ++profileReqGen.current
+
     setIsLoading(true)
     setErrorMessage(null)
     try {
       const [childRes, invRes] = await Promise.all([
-        getChildProfiles(householdId),
-        getMyPendingGuardianInvitations(householdId),
+        getChildProfiles(householdId, controller.signal),
+        getMyPendingGuardianInvitations(householdId, controller.signal),
       ])
-      setChildren(childRes.children)
-      setPendingInvitations(invRes.invitations)
+      if (currentGen === profileReqGen.current) {
+        setChildren(childRes.children)
+        setPendingInvitations(invRes.invitations)
+      }
     } catch (err: unknown) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to load managed profiles.'
-      )
+      if (err instanceof ApiError && err.isAborted) return
+      if (currentGen === profileReqGen.current) {
+        setErrorMessage(
+          err instanceof Error ? err.message : 'Unable to load managed profiles.'
+        )
+      }
     } finally {
-      setIsLoading(false)
+      if (currentGen === profileReqGen.current) {
+        setIsLoading(false)
+      }
     }
   }, [householdId, isFixture])
 
   useEffect(() => {
     let ignore = false
     if (!isFixture) {
+      const controller = new AbortController()
+      abortControllerRef.current = controller
+      const currentGen = ++profileReqGen.current
+
       Promise.all([
-        getChildProfiles(householdId),
-        getMyPendingGuardianInvitations(householdId),
+        getChildProfiles(householdId, controller.signal),
+        getMyPendingGuardianInvitations(householdId, controller.signal),
       ])
         .then(([childRes, invRes]) => {
-          if (!ignore) {
+          if (!ignore && currentGen === profileReqGen.current) {
             setChildren(childRes.children)
             setPendingInvitations(invRes.invitations)
           }
         })
         .catch((err: unknown) => {
-          if (!ignore) {
+          if (err instanceof ApiError && err.isAborted) return
+          if (!ignore && currentGen === profileReqGen.current) {
             setErrorMessage(
               err instanceof Error ? err.message : 'Unable to load managed profiles.'
             )
@@ -119,6 +143,9 @@ export function ManagedProfilesSection({
     }
     return () => {
       ignore = true
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort()
+      }
     }
   }, [householdId, isFixture])
 
@@ -314,8 +341,6 @@ export function ManagedProfilesSection({
     }
   }
 
-  const otherEligibleMembers = members.filter((m) => !m.is_current_user)
-
   return (
     <section className="dashboard-card" aria-labelledby="managed-profiles-heading">
       <div className="card-header-row">
@@ -506,40 +531,26 @@ export function ManagedProfilesSection({
             style={{
               backgroundColor: 'var(--color-warm-surface)',
               borderRadius: '8px',
-              maxWidth: '440px',
+              maxWidth: '460px',
               width: '100%',
               padding: '1.5rem',
               boxShadow: '0 10px 25px rgba(0, 0, 0, 0.1)',
             }}
           >
-            <h2
-              id="create-child-title"
-              style={{
-                margin: '0 0 0.5rem 0',
-                fontSize: '1.25rem',
-                color: 'var(--color-ink-primary)',
-              }}
-            >
-              Add a managed child profile
+            <h2 id="create-child-title" style={{ margin: '0 0 0.5rem 0', fontSize: '1.25rem', color: 'var(--color-ink-primary)' }}>
+              Add a child profile
             </h2>
-            <p
-              style={{
-                margin: '0 0 1rem 0',
-                fontSize: '0.875rem',
-                color: 'var(--color-ink-secondary)',
-                lineHeight: 1.4,
-              }}
-            >
-              Profiles are minimal and private. Children do not receive passwords or accounts.
+            <p style={{ margin: '0 0 1rem 0', fontSize: '0.875rem', color: 'var(--color-ink-secondary)', lineHeight: 1.45 }}>
+              Child profiles have no passwords or login credentials. As the creator, you become an initial guardian with care coordination access.
             </p>
 
             <form onSubmit={handleCreateSubmit}>
-              <div className="input-group" style={{ marginBottom: '0.875rem' }}>
-                <label htmlFor="create-child-name" className="input-label">
-                  Child display name
+              <div className="input-group" style={{ marginBottom: '1rem' }}>
+                <label htmlFor="child-display-name" className="input-label">
+                  Child display name *
                 </label>
                 <input
-                  id="create-child-name"
+                  id="child-display-name"
                   type="text"
                   className="text-input"
                   value={createName}
@@ -551,53 +562,49 @@ export function ManagedProfilesSection({
               </div>
 
               <div className="input-group" style={{ marginBottom: '1rem' }}>
-                <label htmlFor="create-child-age-group" className="input-label">
+                <label htmlFor="child-age-group" className="input-label">
                   Age group (optional)
                 </label>
                 <select
-                  id="create-child-age-group"
+                  id="child-age-group"
                   className="text-input"
                   value={createAgeGroup}
                   onChange={(e) => setCreateAgeGroup(e.target.value)}
                   disabled={isCreating}
                 >
-                  <option value="">None / prefer not to say</option>
-                  <option value="infant">Infant</option>
-                  <option value="toddler">Toddler</option>
-                  <option value="child">Child</option>
-                  <option value="teen">Teen</option>
+                  <option value="">Prefer not to say</option>
+                  <option value="infant">Infant (0-1 yr)</option>
+                  <option value="toddler">Toddler (1-3 yrs)</option>
+                  <option value="child">Child (4-12 yrs)</option>
+                  <option value="teen">Teen (13-17 yrs)</option>
                 </select>
               </div>
 
               <div
                 style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '0.5rem',
+                  backgroundColor: 'var(--color-warm-muted)',
+                  padding: '0.75rem',
+                  borderRadius: '6px',
                   marginBottom: '1rem',
                   fontSize: '0.8125rem',
-                  color: 'var(--color-ink-secondary)',
                 }}
               >
-                <input
-                  id="create-child-confirm"
-                  type="checkbox"
-                  checked={confirmManagement}
-                  onChange={(e) => setConfirmManagement(e.target.checked)}
-                  disabled={isCreating}
-                  style={{ marginTop: '0.2rem' }}
-                />
-                <label htmlFor="create-child-confirm">
-                  I confirm that I am an adult member of this household and will manage this child’s
-                  profile and permissions as an active guardian.
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={confirmManagement}
+                    onChange={(e) => setConfirmManagement(e.target.checked)}
+                    disabled={isCreating}
+                    style={{ marginTop: '0.2rem' }}
+                  />
+                  <span>
+                    I confirm that I am creating this managed profile for coordination within {householdName} and will manage its schedule and privacy preferences.
+                  </span>
                 </label>
               </div>
 
               {createError && (
-                <div
-                  className="status-banner status-banner-error"
-                  style={{ marginBottom: '1rem' }}
-                >
+                <div className="status-banner status-banner-error" style={{ marginBottom: '1rem' }}>
                   <span>{createError}</span>
                 </div>
               )}
@@ -614,10 +621,10 @@ export function ManagedProfilesSection({
                 <button
                   type="submit"
                   className="submit-btn"
-                  style={{ width: 'auto', padding: '0.5rem 1rem' }}
+                  style={{ width: 'auto', padding: '0.5rem 1.25rem' }}
                   disabled={isCreating}
                 >
-                  {isCreating ? 'Creating...' : 'Create Child Profile'}
+                  {isCreating ? 'Creating...' : 'Create profile'}
                 </button>
               </div>
             </form>
@@ -625,7 +632,7 @@ export function ManagedProfilesSection({
         </div>
       )}
 
-      {/* Child Profile Details & Guardianship Modal */}
+      {/* Manage Child Profile & Guardians Modal */}
       {detailModalOpen && selectedChildDetail && (
         <div
           role="dialog"
@@ -642,7 +649,7 @@ export function ManagedProfilesSection({
             zIndex: 100,
           }}
           onClick={(e) => {
-            if (e.target === e.currentTarget && !isEditing && !isProposing && !isArchiving) {
+            if (e.target === e.currentTarget && !isEditing && !isProposing && !isArchiving && !isRelinquishing) {
               setDetailModalOpen(false)
             }
           }}
@@ -659,268 +666,202 @@ export function ManagedProfilesSection({
               boxShadow: '0 10px 25px rgba(0, 0, 0, 0.1)',
             }}
           >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'flex-start',
-                marginBottom: '1rem',
-              }}
-            >
-              <div>
-                <h2
-                  id="detail-child-title"
-                  style={{
-                    margin: 0,
-                    fontSize: '1.25rem',
-                    color: 'var(--color-ink-primary)',
-                  }}
-                >
-                  {selectedChildDetail.child.display_name}
-                </h2>
-                <div style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
-                  Version {selectedChildDetail.child.version} · Managed Profile
-                </div>
-              </div>
-              <button
-                type="button"
-                className="inline-action-btn"
-                onClick={() => setDetailModalOpen(false)}
-              >
-                ✕
-              </button>
-            </div>
+            <h2 id="detail-child-title" style={{ margin: '0 0 0.5rem 0', fontSize: '1.25rem', color: 'var(--color-ink-primary)' }}>
+              Manage {selectedChildDetail.child.display_name}
+            </h2>
 
-            {/* Edit Info Form */}
+            {/* Profile details edit form */}
             <form onSubmit={handleEditSubmit} style={{ marginBottom: '1.5rem' }}>
-              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0' }}>
+              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.75rem 0', color: 'var(--color-ink-primary)' }}>
                 Profile details
               </h3>
-              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.5rem' }}>
+              <div className="input-group" style={{ marginBottom: '0.75rem' }}>
+                <label htmlFor="edit-child-name" className="input-label">
+                  Display name
+                </label>
                 <input
+                  id="edit-child-name"
                   type="text"
                   className="text-input"
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
-                  placeholder="Display name"
                   disabled={isEditing}
-                  style={{ flex: 2 }}
+                  required
                 />
+              </div>
+
+              <div className="input-group" style={{ marginBottom: '0.75rem' }}>
+                <label htmlFor="edit-child-age" className="input-label">
+                  Age group
+                </label>
                 <select
+                  id="edit-child-age"
                   className="text-input"
                   value={editAgeGroup}
                   onChange={(e) => setEditAgeGroup(e.target.value)}
                   disabled={isEditing}
-                  style={{ flex: 1 }}
                 >
-                  <option value="">Age group</option>
-                  <option value="infant">Infant</option>
-                  <option value="toddler">Toddler</option>
-                  <option value="child">Child</option>
-                  <option value="teen">Teen</option>
+                  <option value="">Prefer not to say</option>
+                  <option value="infant">Infant (0-1 yr)</option>
+                  <option value="toddler">Toddler (1-3 yrs)</option>
+                  <option value="child">Child (4-12 yrs)</option>
+                  <option value="teen">Teen (13-17 yrs)</option>
                 </select>
               </div>
 
               {editError && (
-                <div
-                  className="status-banner status-banner-error"
-                  style={{ marginBottom: '0.5rem' }}
-                >
+                <div className="status-banner status-banner-error" style={{ marginBottom: '0.75rem' }}>
                   <span>{editError}</span>
                 </div>
               )}
 
-              <button
-                type="submit"
-                className="card-action-btn"
-                disabled={isEditing}
-                style={{ fontSize: '0.75rem' }}
-              >
-                {isEditing ? 'Saving...' : 'Update Details'}
-              </button>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="submit"
+                  className="card-action-btn"
+                  disabled={isEditing}
+                >
+                  {isEditing ? 'Saving...' : 'Save changes'}
+                </button>
+              </div>
             </form>
 
-            {/* Guardians List */}
+            <hr style={{ border: 'none', borderTop: '1px solid var(--color-warm-border)', margin: '1.25rem 0' }} />
+
+            {/* Active Guardians List */}
             <div style={{ marginBottom: '1.5rem' }}>
-              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0' }}>
-                Authorized guardians ({selectedChildDetail.guardians.length})
+              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0', color: 'var(--color-ink-primary)' }}>
+                Active guardians ({selectedChildDetail.guardians.length})
               </h3>
-              <div
-                style={{
-                  border: '1px solid var(--color-warm-border)',
-                  borderRadius: '6px',
-                  backgroundColor: '#fff',
-                }}
-              >
+              <div className="members-list" role="list">
                 {selectedChildDetail.guardians.map((g) => (
-                  <div
-                    key={g.user_id}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      padding: '0.5rem 0.75rem',
-                      borderBottom: '1px solid var(--color-warm-border)',
-                      fontSize: '0.8125rem',
-                    }}
-                  >
-                    <div>
-                      <span style={{ fontWeight: 600 }}>{g.display_name}</span>
-                      {g.is_current_user && (
-                        <span className="you-badge" style={{ marginLeft: '0.375rem' }}>
-                          You
-                        </span>
-                      )}
-                    </div>
-                    <span style={{ color: 'var(--color-ink-muted)', fontSize: '0.75rem' }}>
-                      Active guardian
+                  <div key={g.guardian_id} className="member-row" role="listitem">
+                    <span style={{ fontSize: '0.875rem', fontWeight: 500 }}>
+                      {g.display_name} {g.is_current_user && '(You)'}
                     </span>
+                    <span className="member-role-badge">Guardian</span>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Propose Another Guardian Form */}
-            <div
-              style={{
-                backgroundColor: 'var(--color-warm-muted)',
-                padding: '1rem',
-                borderRadius: '6px',
-                marginBottom: '1.5rem',
-              }}
-            >
-              <h3 style={{ fontSize: '0.875rem', margin: '0 0 0.5rem 0' }}>
-                Propose another adult member as guardian
+            {/* Propose Co-Guardian */}
+            <form onSubmit={handleProposeGuardian} style={{ marginBottom: '1.5rem' }}>
+              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0', color: 'var(--color-ink-primary)' }}>
+                Invite co-guardian
               </h3>
-              <p
-                style={{
-                  margin: '0 0 0.75rem 0',
-                  fontSize: '0.75rem',
-                  color: 'var(--color-ink-secondary)',
-                }}
-              >
-                Requires re-authentication. The member will receive an invitation to accept.
+              <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.8125rem', color: 'var(--color-ink-secondary)' }}>
+                Propose another active adult member in {householdName} to share care coordination. Requires your password.
               </p>
 
-              <form onSubmit={handleProposeGuardian}>
-                <div style={{ marginBottom: '0.5rem' }}>
-                  <select
-                    className="text-input"
-                    value={proposeAdultId}
-                    onChange={(e) => setProposeAdultId(e.target.value)}
-                    disabled={isProposing}
-                  >
-                    <option value="">Select active household member</option>
-                    {otherEligibleMembers.map((m) => (
+              <div className="input-group" style={{ marginBottom: '0.75rem' }}>
+                <label htmlFor="propose-adult-select" className="input-label">
+                  Select household adult
+                </label>
+                <select
+                  id="propose-adult-select"
+                  className="text-input"
+                  value={proposeAdultId}
+                  onChange={(e) => setProposeAdultId(e.target.value)}
+                  disabled={isProposing}
+                >
+                  <option value="">Select an adult member...</option>
+                  {members
+                    .filter((m) => !m.is_current_user && !selectedChildDetail.guardians.some((g) => g.user_id === m.user_id))
+                    .map((m) => (
                       <option key={m.user_id} value={m.user_id}>
-                        {m.display_name}
+                        {m.display_name} ({m.role})
                       </option>
                     ))}
-                  </select>
-                </div>
-                <div style={{ marginBottom: '0.5rem' }}>
-                  <input
-                    type="password"
-                    className="text-input"
-                    value={proposePassword}
-                    onChange={(e) => setProposePassword(e.target.value)}
-                    placeholder="Confirm your password"
-                    disabled={isProposing}
-                    autoComplete="current-password"
-                  />
-                </div>
+                </select>
+              </div>
 
-                {proposeError && (
-                  <div
-                    className="status-banner status-banner-error"
-                    style={{ marginBottom: '0.5rem' }}
-                  >
-                    <span>{proposeError}</span>
-                  </div>
-                )}
-                {proposeSuccess && (
-                  <div
-                    className="status-banner status-banner-success"
-                    style={{ marginBottom: '0.5rem' }}
-                  >
-                    <span>{proposeSuccess}</span>
-                  </div>
-                )}
+              <div className="input-group" style={{ marginBottom: '0.75rem' }}>
+                <label htmlFor="propose-password" className="input-label">
+                  Your current password
+                </label>
+                <input
+                  id="propose-password"
+                  type="password"
+                  className="text-input"
+                  value={proposePassword}
+                  onChange={(e) => setProposePassword(e.target.value)}
+                  placeholder="Confirm password to propose guardian"
+                  disabled={isProposing}
+                />
+              </div>
 
+              {proposeError && (
+                <div className="status-banner status-banner-error" style={{ marginBottom: '0.75rem' }}>
+                  <span>{proposeError}</span>
+                </div>
+              )}
+              {proposeSuccess && (
+                <div className="status-banner status-banner-success" style={{ marginBottom: '0.75rem' }}>
+                  <span>{proposeSuccess}</span>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <button
                   type="submit"
                   className="card-action-btn"
-                  disabled={isProposing}
-                  style={{ fontSize: '0.75rem' }}
+                  disabled={isProposing || !proposeAdultId || !proposePassword}
                 >
-                  {isProposing ? 'Sending invitation...' : 'Send Guardian Invitation'}
+                  {isProposing ? 'Sending...' : 'Send proposal'}
                 </button>
-              </form>
-            </div>
+              </div>
+            </form>
 
-            {/* Danger Zone: Relinquish / Archive */}
-            <div
-              style={{
-                borderTop: '1px solid var(--color-warm-border)',
-                paddingTop: '1rem',
-              }}
-            >
-              <h3
-                style={{
-                  fontSize: '0.875rem',
-                  margin: '0 0 0.5rem 0',
-                  color: '#b91c1c',
-                }}
-              >
-                Guardianship & Profile Lifecycle
+            <hr style={{ border: 'none', borderTop: '1px solid var(--color-warm-border)', margin: '1.25rem 0' }} />
+
+            {/* Relinquish Guardianship Section */}
+            <div style={{ marginBottom: '1.25rem' }}>
+              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0', color: 'var(--color-ink-primary)' }}>
+                Relinquish guardianship
               </h3>
+              <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.8125rem', color: 'var(--color-ink-secondary)' }}>
+                Step down as a guardian for {selectedChildDetail.child.display_name}. Another guardian must remain.
+              </p>
 
-              {/* Relinquish guardianship */}
               {!showRelinquishConfirm ? (
                 <button
                   type="button"
                   className="inline-action-btn"
-                  style={{ color: '#b91c1c', fontSize: '0.8125rem', marginRight: '1rem' }}
+                  style={{ color: '#b91c1c' }}
                   onClick={() => setShowRelinquishConfirm(true)}
                 >
-                  Relinquish my guardianship
+                  Relinquish my guardianship...
                 </button>
               ) : (
-                <div
-                  style={{
-                    backgroundColor: '#fff',
-                    border: '1px solid #fecaca',
-                    padding: '0.75rem',
-                    borderRadius: '6px',
-                    marginBottom: '1rem',
-                  }}
-                >
-                  <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.8125rem', color: '#991b1b' }}>
-                    Relinquishing removes your access to this child’s profile. If you are the last
-                    active guardian, another guardian must accept first or the profile must be archived.
-                  </p>
-                  <input
-                    type="password"
-                    className="text-input"
-                    value={relinquishPassword}
-                    onChange={(e) => setRelinquishPassword(e.target.value)}
-                    placeholder="Confirm your password"
-                    disabled={isRelinquishing}
-                    style={{ marginBottom: '0.5rem' }}
-                  />
+                <div style={{ backgroundColor: '#fff1f2', padding: '0.75rem', borderRadius: '6px' }}>
+                  <div className="input-group" style={{ marginBottom: '0.75rem' }}>
+                    <label htmlFor="relinquish-pw" className="input-label" style={{ color: '#9f1239' }}>
+                      Confirm your password to relinquish
+                    </label>
+                    <input
+                      id="relinquish-pw"
+                      type="password"
+                      className="text-input"
+                      value={relinquishPassword}
+                      onChange={(e) => setRelinquishPassword(e.target.value)}
+                      disabled={isRelinquishing}
+                    />
+                  </div>
                   {relinquishError && (
-                    <div
-                      className="status-banner status-banner-error"
-                      style={{ marginBottom: '0.5rem' }}
-                    >
+                    <div className="status-banner status-banner-error" style={{ marginBottom: '0.75rem' }}>
                       <span>{relinquishError}</span>
                     </div>
                   )}
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
                     <button
                       type="button"
                       className="inline-action-btn"
-                      onClick={() => setShowRelinquishConfirm(false)}
+                      onClick={() => {
+                        setShowRelinquishConfirm(false)
+                        setRelinquishPassword('')
+                        setRelinquishError(null)
+                      }}
                       disabled={isRelinquishing}
                     >
                       Cancel
@@ -928,68 +869,64 @@ export function ManagedProfilesSection({
                     <button
                       type="button"
                       className="submit-btn"
-                      style={{
-                        backgroundColor: '#b91c1c',
-                        borderColor: '#b91c1c',
-                        width: 'auto',
-                        padding: '0.25rem 0.75rem',
-                        fontSize: '0.75rem',
-                      }}
+                      style={{ width: 'auto', backgroundColor: '#be123c', borderColor: '#be123c', padding: '0.35rem 0.75rem' }}
                       onClick={handleRelinquish}
-                      disabled={isRelinquishing}
+                      disabled={isRelinquishing || !relinquishPassword}
                     >
-                      {isRelinquishing ? 'Confirming...' : 'Confirm Relinquishment'}
+                      {isRelinquishing ? 'Processing...' : 'Confirm Relinquish'}
                     </button>
                   </div>
                 </div>
               )}
+            </div>
 
-              {/* Archive Profile */}
+            {/* Archive Child Profile Section */}
+            <div style={{ marginBottom: '1rem' }}>
+              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0', color: 'var(--color-ink-primary)' }}>
+                Archive profile
+              </h3>
+              <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.8125rem', color: 'var(--color-ink-secondary)' }}>
+                Archiving removes the child profile from household views. Preserves care history for existing guardians.
+              </p>
+
               {!showArchiveConfirm ? (
                 <button
                   type="button"
                   className="inline-action-btn"
-                  style={{ color: '#b91c1c', fontSize: '0.8125rem' }}
+                  style={{ color: '#b91c1c' }}
                   onClick={() => setShowArchiveConfirm(true)}
                 >
-                  Archive child profile
+                  Archive child profile...
                 </button>
               ) : (
-                <div
-                  style={{
-                    backgroundColor: '#fff',
-                    border: '1px solid #fecaca',
-                    padding: '0.75rem',
-                    borderRadius: '6px',
-                    marginTop: '0.5rem',
-                  }}
-                >
-                  <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.8125rem', color: '#991b1b' }}>
-                    Archiving hides this child profile from active household lists and cancels
-                    pending guardian invitations. It does not permanently delete records.
-                  </p>
-                  <input
-                    type="password"
-                    className="text-input"
-                    value={archivePassword}
-                    onChange={(e) => setArchivePassword(e.target.value)}
-                    placeholder="Confirm your password"
-                    disabled={isArchiving}
-                    style={{ marginBottom: '0.5rem' }}
-                  />
+                <div style={{ backgroundColor: '#fff1f2', padding: '0.75rem', borderRadius: '6px' }}>
+                  <div className="input-group" style={{ marginBottom: '0.75rem' }}>
+                    <label htmlFor="archive-pw" className="input-label" style={{ color: '#9f1239' }}>
+                      Confirm your password to archive
+                    </label>
+                    <input
+                      id="archive-pw"
+                      type="password"
+                      className="text-input"
+                      value={archivePassword}
+                      onChange={(e) => setArchivePassword(e.target.value)}
+                      disabled={isArchiving}
+                    />
+                  </div>
                   {archiveError && (
-                    <div
-                      className="status-banner status-banner-error"
-                      style={{ marginBottom: '0.5rem' }}
-                    >
+                    <div className="status-banner status-banner-error" style={{ marginBottom: '0.75rem' }}>
                       <span>{archiveError}</span>
                     </div>
                   )}
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
                     <button
                       type="button"
                       className="inline-action-btn"
-                      onClick={() => setShowArchiveConfirm(false)}
+                      onClick={() => {
+                        setShowArchiveConfirm(false)
+                        setArchivePassword('')
+                        setArchiveError(null)
+                      }}
                       disabled={isArchiving}
                     >
                       Cancel
@@ -997,21 +934,26 @@ export function ManagedProfilesSection({
                     <button
                       type="button"
                       className="submit-btn"
-                      style={{
-                        backgroundColor: '#b91c1c',
-                        borderColor: '#b91c1c',
-                        width: 'auto',
-                        padding: '0.25rem 0.75rem',
-                        fontSize: '0.75rem',
-                      }}
+                      style={{ width: 'auto', backgroundColor: '#be123c', borderColor: '#be123c', padding: '0.35rem 0.75rem' }}
                       onClick={handleArchiveProfile}
-                      disabled={isArchiving}
+                      disabled={isArchiving || !archivePassword}
                     >
                       {isArchiving ? 'Archiving...' : 'Confirm Archive'}
                     </button>
                   </div>
                 </div>
               )}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1.5rem' }}>
+              <button
+                type="button"
+                className="submit-btn"
+                style={{ width: 'auto', padding: '0.5rem 1.25rem' }}
+                onClick={() => setDetailModalOpen(false)}
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>

@@ -10,6 +10,7 @@ import {
   removeMember,
   type InvitationMetadata,
 } from '../../api/households'
+import { ApiError } from '../../api/client'
 import './AdminDashboardPage.css'
 
 export interface HouseholdAdminViewModel {
@@ -138,35 +139,58 @@ export function AdminDashboardPage({
   const inviteButtonRef = useRef<HTMLButtonElement>(null)
   const lastActionMemberButtonRef = useRef<HTMLButtonElement | null>(null)
 
+  // Request generation ref for race isolation
+  const inviteReqGen = useRef(0)
+  const abortControllerRef = useRef<AbortController | null>(null)
+
   const fetchInvitations = useCallback(async () => {
     if (isFixture) return
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+    }
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    const currentGen = ++inviteReqGen.current
+
     setIsLoadingInvitations(true)
     setInvitationsLoadError(null)
     try {
-      const res = await getInvitations(data.household.id)
-      setLiveInvitations(res.invitations)
+      const res = await getInvitations(data.household.id, controller.signal)
+      if (currentGen === inviteReqGen.current) {
+        setLiveInvitations(res.invitations)
+      }
     } catch (err: unknown) {
-      setLiveInvitations([])
-      setInvitationsLoadError(
-        err instanceof Error ? err.message : 'Unable to load invitations.'
-      )
+      if (err instanceof ApiError && err.isAborted) return // Ignore normal cancellations
+      if (currentGen === inviteReqGen.current) {
+        setLiveInvitations([])
+        setInvitationsLoadError(
+          err instanceof Error ? err.message : 'Unable to load invitations.'
+        )
+      }
     } finally {
-      setIsLoadingInvitations(false)
+      if (currentGen === inviteReqGen.current) {
+        setIsLoadingInvitations(false)
+      }
     }
   }, [data.household.id, isFixture])
 
   useEffect(() => {
     let ignore = false
     if (!isFixture) {
-      getInvitations(data.household.id)
+      const controller = new AbortController()
+      abortControllerRef.current = controller
+      const currentGen = ++inviteReqGen.current
+
+      getInvitations(data.household.id, controller.signal)
         .then((res) => {
-          if (!ignore) {
+          if (!ignore && currentGen === inviteReqGen.current) {
             setLiveInvitations(res.invitations)
             setIsLoadingInvitations(false)
           }
         })
         .catch((err: unknown) => {
-          if (!ignore) {
+          if (err instanceof ApiError && err.isAborted) return
+          if (!ignore && currentGen === inviteReqGen.current) {
             setLiveInvitations([])
             setInvitationsLoadError(
               err instanceof Error ? err.message : 'Unable to load invitations.'
@@ -177,6 +201,9 @@ export function AdminDashboardPage({
     }
     return () => {
       ignore = true
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort()
+      }
     }
   }, [data.household.id, isFixture])
 

@@ -2,7 +2,7 @@
  * BreatheWise Households API Client
  */
 
-import { getCsrfToken } from './auth'
+import { apiClient, type ApiClientOptions } from './client'
 
 export interface HouseholdSummary {
   id: string
@@ -43,83 +43,47 @@ export interface CreateHouseholdPayload {
 
 const API_BASE = '/api/v1'
 
-async function request<T>(
+async function householdRequest<T>(
   endpoint: string,
-  options: RequestInit = {}
+  options: ApiClientOptions = {}
 ): Promise<T> {
-  const headers = new Headers(options.headers || {})
-  if (!headers.has('Content-Type') && options.body) {
-    headers.set('Content-Type', 'application/json')
-  }
-
-  const method = (options.method || 'GET').toUpperCase()
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-    const csrf = getCsrfToken()
-    if (csrf) {
-      headers.set('X-CSRF-Token', csrf)
-    }
-  }
-
-  const response = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers,
-    credentials: 'include',
-  })
-
-  if (!response.ok) {
-    let errorMessage = 'An unexpected error occurred.'
-    try {
-      const errorData = await response.json()
-      if (errorData.detail) {
-        if (typeof errorData.detail === 'string') {
-          errorMessage = errorData.detail
-        } else if (Array.isArray(errorData.detail)) {
-          errorMessage =
-            errorData.detail
-              .map((d: { msg?: string }) => d.msg)
-              .filter(Boolean)
-              .join(' ') || errorMessage
-        }
-      }
-    } catch {
-      errorMessage = response.statusText || errorMessage
-    }
-    throw new Error(errorMessage)
-  }
-
-  return response.json() as Promise<T>
+  return apiClient<T>(`${API_BASE}${endpoint}`, options)
 }
 
 export async function createHousehold(
   payload: CreateHouseholdPayload,
-  idempotencyKey?: string
+  idempotencyKey?: string,
+  signal?: AbortSignal
 ): Promise<HouseholdDetailResponse> {
   const headers: Record<string, string> = {}
   if (idempotencyKey) {
     headers['Idempotency-Key'] = idempotencyKey
   }
 
-  return request<HouseholdDetailResponse>('/households', {
+  return householdRequest<HouseholdDetailResponse>('/households', {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
+    signal,
   })
 }
 
-export async function getMyHouseholds(): Promise<HouseholdMembershipListResponse> {
-  return request<HouseholdMembershipListResponse>('/me/households')
+export async function getMyHouseholds(signal?: AbortSignal): Promise<HouseholdMembershipListResponse> {
+  return householdRequest<HouseholdMembershipListResponse>('/me/households', { signal })
 }
 
 export async function getHousehold(
-  householdId: string
+  householdId: string,
+  signal?: AbortSignal
 ): Promise<HouseholdDetailResponse> {
-  return request<HouseholdDetailResponse>(`/households/${householdId}`)
+  return householdRequest<HouseholdDetailResponse>(`/households/${householdId}`, { signal })
 }
 
 export async function getHouseholdMembers(
-  householdId: string
+  householdId: string,
+  signal?: AbortSignal
 ): Promise<MemberDirectoryResponse> {
-  return request<MemberDirectoryResponse>(`/households/${householdId}/members`)
+  return householdRequest<MemberDirectoryResponse>(`/households/${householdId}/members`, { signal })
 }
 
 export interface InvitationCreateResponse {
@@ -166,46 +130,55 @@ export interface ActionSuccessResponse {
 }
 
 export async function createInvitation(
-  householdId: string
+  householdId: string,
+  signal?: AbortSignal
 ): Promise<InvitationCreateResponse> {
-  return request<InvitationCreateResponse>(`/households/${householdId}/invitations`, {
+  return householdRequest<InvitationCreateResponse>(`/households/${householdId}/invitations`, {
     method: 'POST',
+    signal,
   })
 }
 
 export async function getInvitations(
-  householdId: string
+  householdId: string,
+  signal?: AbortSignal
 ): Promise<InvitationListResponse> {
-  return request<InvitationListResponse>(`/households/${householdId}/invitations`)
+  return householdRequest<InvitationListResponse>(`/households/${householdId}/invitations`, { signal })
 }
 
 export async function revokeInvitation(
   householdId: string,
-  invitationId: string
+  invitationId: string,
+  signal?: AbortSignal
 ): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>(
+  return householdRequest<ActionSuccessResponse>(
     `/households/${householdId}/invitations/${invitationId}/revoke`,
     {
       method: 'POST',
+      signal,
     }
   )
 }
 
 export async function reviewInvitation(
-  token: string
+  token: string,
+  signal?: AbortSignal
 ): Promise<InvitationReviewResponse> {
-  return request<InvitationReviewResponse>('/household-invitations/review', {
+  return householdRequest<InvitationReviewResponse>('/household-invitations/review', {
     method: 'POST',
     body: JSON.stringify({ token }),
+    signal,
   })
 }
 
 export async function acceptInvitation(
-  token: string
+  token: string,
+  signal?: AbortSignal
 ): Promise<InvitationAcceptResponse> {
-  return request<InvitationAcceptResponse>('/household-invitations/accept', {
+  return householdRequest<InvitationAcceptResponse>('/household-invitations/accept', {
     method: 'POST',
     body: JSON.stringify({ token }),
+    signal,
   })
 }
 
@@ -213,13 +186,15 @@ export async function changeMemberRole(
   householdId: string,
   userId: string,
   newRole: 'administrator' | 'member',
-  currentPassword: string
+  currentPassword: string,
+  signal?: AbortSignal
 ): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>(
+  return householdRequest<ActionSuccessResponse>(
     `/households/${householdId}/members/${userId}/role`,
     {
       method: 'POST',
       body: JSON.stringify({ new_role: newRole, current_password: currentPassword }),
+      signal,
     }
   )
 }
@@ -227,22 +202,26 @@ export async function changeMemberRole(
 export async function removeMember(
   householdId: string,
   userId: string,
-  currentPassword: string
+  currentPassword: string,
+  signal?: AbortSignal
 ): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>(
+  return householdRequest<ActionSuccessResponse>(
     `/households/${householdId}/members/${userId}/remove`,
     {
       method: 'POST',
       body: JSON.stringify({ current_password: currentPassword }),
+      signal,
     }
   )
 }
 
 export async function leaveHousehold(
-  householdId: string
+  householdId: string,
+  signal?: AbortSignal
 ): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>(`/households/${householdId}/leave`, {
+  return householdRequest<ActionSuccessResponse>(`/households/${householdId}/leave`, {
     method: 'POST',
+    signal,
   })
 }
 
@@ -253,27 +232,26 @@ export interface ChildProfileSummary {
   household_id: string
   display_name: string
   age_group: 'infant' | 'toddler' | 'child' | 'teen' | null
-  status: 'active' | 'archived'
+  created_at: string
   version: number
-  created_at: string
-  updated_at: string
-}
-
-export interface GuardianEntry {
-  user_id: string
-  display_name: string
-  status: 'active' | 'inactive'
-  is_current_user: boolean
-  created_at: string
-}
-
-export interface ChildProfileDetailResponse {
-  child: ChildProfileSummary
-  guardians: GuardianEntry[]
 }
 
 export interface ChildProfileListResponse {
   children: ChildProfileSummary[]
+}
+
+export interface GuardianSummary {
+  guardian_id: string
+  user_id: string
+  display_name: string
+  status: 'active'
+  assigned_at: string
+  is_current_user: boolean
+}
+
+export interface ChildProfileDetailResponse {
+  child: ChildProfileSummary
+  guardians: GuardianSummary[]
 }
 
 export interface GuardianInvitationReviewResponse {
@@ -282,7 +260,6 @@ export interface GuardianInvitationReviewResponse {
   child_display_name: string
   proposing_guardian_name: string
   expires_at: string
-  status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'expired'
 }
 
 export interface GuardianInvitationListResponse {
@@ -300,32 +277,37 @@ export interface PrivacyPreferenceResponse {
   updated_at: string
 }
 
-export async function getChildProfiles(
-  householdId: string
-): Promise<ChildProfileListResponse> {
-  return request<ChildProfileListResponse>(`/households/${householdId}/children`)
-}
-
 export async function createChildProfile(
   householdId: string,
   payload: {
     display_name: string
     age_group?: 'infant' | 'toddler' | 'child' | 'teen' | null
     confirm_management: boolean
-  }
-): Promise<ChildProfileDetailResponse> {
-  return request<ChildProfileDetailResponse>(`/households/${householdId}/children`, {
+  },
+  signal?: AbortSignal
+): Promise<ChildProfileSummary> {
+  return householdRequest<ChildProfileSummary>(`/households/${householdId}/children`, {
     method: 'POST',
     body: JSON.stringify(payload),
+    signal,
   })
+}
+
+export async function getChildProfiles(
+  householdId: string,
+  signal?: AbortSignal
+): Promise<ChildProfileListResponse> {
+  return householdRequest<ChildProfileListResponse>(`/households/${householdId}/children`, { signal })
 }
 
 export async function getChildDetail(
   householdId: string,
-  childId: string
+  childId: string,
+  signal?: AbortSignal
 ): Promise<ChildProfileDetailResponse> {
-  return request<ChildProfileDetailResponse>(
-    `/households/${householdId}/children/${childId}`
+  return householdRequest<ChildProfileDetailResponse>(
+    `/households/${householdId}/children/${childId}`,
+    { signal }
   )
 }
 
@@ -336,13 +318,15 @@ export async function updateChildProfile(
     display_name: string
     age_group?: 'infant' | 'toddler' | 'child' | 'teen' | null
     version: number
-  }
+  },
+  signal?: AbortSignal
 ): Promise<ChildProfileSummary> {
-  return request<ChildProfileSummary>(
+  return householdRequest<ChildProfileSummary>(
     `/households/${householdId}/children/${childId}`,
     {
-      method: 'PATCH',
+      method: 'PUT',
       body: JSON.stringify(payload),
+      signal,
     }
   )
 }
@@ -353,13 +337,15 @@ export async function archiveChildProfile(
   payload: {
     current_password: string
     version: number
-  }
+  },
+  signal?: AbortSignal
 ): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>(
+  return householdRequest<ActionSuccessResponse>(
     `/households/${householdId}/children/${childId}/archive`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
+      signal,
     }
   )
 }
@@ -370,13 +356,15 @@ export async function proposeGuardian(
   payload: {
     proposed_adult_user_id: string
     current_password: string
-  }
+  },
+  signal?: AbortSignal
 ): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>(
+  return householdRequest<ActionSuccessResponse>(
     `/households/${householdId}/children/${childId}/guardians/propose`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
+      signal,
     }
   )
 }
@@ -384,33 +372,39 @@ export async function proposeGuardian(
 export async function cancelGuardianInvitation(
   householdId: string,
   childId: string,
-  invitationId: string
+  invitationId: string,
+  signal?: AbortSignal
 ): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>(
+  return householdRequest<ActionSuccessResponse>(
     `/households/${householdId}/children/${childId}/guardians/invitations/${invitationId}/cancel`,
     {
       method: 'POST',
+      signal,
     }
   )
 }
 
 export async function getMyPendingGuardianInvitations(
-  householdId: string
+  householdId: string,
+  signal?: AbortSignal
 ): Promise<GuardianInvitationListResponse> {
-  return request<GuardianInvitationListResponse>(
-    `/households/${householdId}/guardian-invitations/pending`
+  return householdRequest<GuardianInvitationListResponse>(
+    `/households/${householdId}/guardian-invitations/pending`,
+    { signal }
   )
 }
 
 export async function respondToGuardianInvitation(
   householdId: string,
   invitationId: string,
-  accept: boolean
+  accept: boolean,
+  signal?: AbortSignal
 ): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>(
+  return householdRequest<ActionSuccessResponse>(
     `/households/${householdId}/guardian-invitations/${invitationId}/respond?accept=${accept}`,
     {
       method: 'POST',
+      signal,
     }
   )
 }
@@ -418,22 +412,26 @@ export async function respondToGuardianInvitation(
 export async function relinquishGuardianship(
   householdId: string,
   childId: string,
-  currentPassword: string
+  currentPassword: string,
+  signal?: AbortSignal
 ): Promise<ActionSuccessResponse> {
-  return request<ActionSuccessResponse>(
+  return householdRequest<ActionSuccessResponse>(
     `/households/${householdId}/children/${childId}/guardians/relinquish`,
     {
       method: 'POST',
       body: JSON.stringify({ current_password: currentPassword }),
+      signal,
     }
   )
 }
 
 export async function getPrivacyPreferences(
-  householdId: string
+  householdId: string,
+  signal?: AbortSignal
 ): Promise<PrivacyPreferenceResponse> {
-  return request<PrivacyPreferenceResponse>(
-    `/households/${householdId}/privacy-preferences`
+  return householdRequest<PrivacyPreferenceResponse>(
+    `/households/${householdId}/privacy-preferences`,
+    { signal }
   )
 }
 
@@ -445,13 +443,15 @@ export async function updatePrivacyPreferences(
     allow_busy_time: boolean
     selected_adult_ids: string[]
     version: number
-  }
+  },
+  signal?: AbortSignal
 ): Promise<PrivacyPreferenceResponse> {
-  return request<PrivacyPreferenceResponse>(
+  return householdRequest<PrivacyPreferenceResponse>(
     `/households/${householdId}/privacy-preferences`,
     {
       method: 'PUT',
       body: JSON.stringify(payload),
+      signal,
     }
   )
 }
