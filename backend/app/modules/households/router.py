@@ -7,8 +7,16 @@ from app.core.database import get_db
 from app.core.rate_limit import RateLimiter
 from app.modules.households.schemas import (
     ActionSuccessResponse,
+    ArchiveChildProfileRequest,
     ChangeMemberRoleRequest,
+    ChildProfileDetailResponse,
+    ChildProfileListResponse,
+    ChildProfileSummary,
+    CreateChildProfileRequest,
     CreateHouseholdRequest,
+    GuardianEntry,
+    GuardianInvitationListResponse,
+    GuardianInvitationReviewResponse,
     HouseholdDetailResponse,
     HouseholdMembershipListResponse,
     HouseholdSummary,
@@ -19,7 +27,12 @@ from app.modules.households.schemas import (
     InvitationReviewRequest,
     InvitationReviewResponse,
     MemberDirectoryResponse,
+    PrivacyPreferenceResponse,
+    ProposeGuardianRequest,
+    RelinquishGuardianshipRequest,
     RemoveMemberRequest,
+    UpdateChildProfileRequest,
+    UpdatePrivacyPreferenceRequest,
 )
 from app.modules.households.service import HouseholdService
 from app.modules.identity.models import Session as DbSession
@@ -299,3 +312,363 @@ def leave_household(
     current_user, _ = auth
     HouseholdService.leave_household(db, current_user, household_id)
     return ActionSuccessResponse(success=True, message="You have left the household.")
+
+
+# --- PHASE 1C.3: CHILD PROFILES ENDPOINTS ---
+
+
+@router.get(
+    "/households/{household_id}/children",
+    response_model=ChildProfileListResponse,
+)
+def list_children(
+    household_id: uuid.UUID,
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    db: Session = Depends(get_db),
+) -> ChildProfileListResponse:
+    user, _ = auth
+    response.headers["Cache-Control"] = "no-store, no-cache, private"
+    children = HouseholdService.list_accessible_children(db, user.id, household_id)
+    return ChildProfileListResponse(
+        children=[
+            ChildProfileSummary(
+                id=c.id,
+                household_id=c.household_id,
+                display_name=c.display_name,
+                age_group=c.age_group,
+                status=c.status,
+                version=c.version,
+                created_at=c.created_at,
+                updated_at=c.updated_at,
+            )
+            for c in children
+        ]
+    )
+
+
+@router.post(
+    "/households/{household_id}/children",
+    response_model=ChildProfileDetailResponse,
+)
+def create_child_profile(
+    household_id: uuid.UUID,
+    req: CreateChildProfileRequest,
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ChildProfileDetailResponse:
+    user, _ = auth
+    response.headers["Cache-Control"] = "no-store, no-cache, private"
+    child, guardian_rel = HouseholdService.create_child_profile(
+        db,
+        user,
+        household_id,
+        req.display_name,
+        req.age_group,
+        req.confirm_management,
+    )
+    return ChildProfileDetailResponse(
+        child=ChildProfileSummary(
+            id=child.id,
+            household_id=child.household_id,
+            display_name=child.display_name,
+            age_group=child.age_group,
+            status=child.status,
+            version=child.version,
+            created_at=child.created_at,
+            updated_at=child.updated_at,
+        ),
+        guardians=[
+            GuardianEntry(
+                user_id=guardian_rel.user_id,
+                display_name=user.display_name,
+                status=guardian_rel.status,
+                is_current_user=True,
+                created_at=guardian_rel.created_at,
+            )
+        ],
+    )
+
+
+@router.get(
+    "/households/{household_id}/children/{child_id}",
+    response_model=ChildProfileDetailResponse,
+)
+def get_child_detail(
+    household_id: uuid.UUID,
+    child_id: uuid.UUID,
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    db: Session = Depends(get_db),
+) -> ChildProfileDetailResponse:
+    user, _ = auth
+    response.headers["Cache-Control"] = "no-store, no-cache, private"
+    child, guardians = HouseholdService.get_child_detail(
+        db, user.id, household_id, child_id
+    )
+    return ChildProfileDetailResponse(
+        child=ChildProfileSummary(
+            id=child.id,
+            household_id=child.household_id,
+            display_name=child.display_name,
+            age_group=child.age_group,
+            status=child.status,
+            version=child.version,
+            created_at=child.created_at,
+            updated_at=child.updated_at,
+        ),
+        guardians=[GuardianEntry(**g) for g in guardians],
+    )
+
+
+@router.patch(
+    "/households/{household_id}/children/{child_id}",
+    response_model=ChildProfileSummary,
+)
+def update_child_profile(
+    household_id: uuid.UUID,
+    child_id: uuid.UUID,
+    req: UpdateChildProfileRequest,
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ChildProfileSummary:
+    user, _ = auth
+    response.headers["Cache-Control"] = "no-store, no-cache, private"
+    child = HouseholdService.update_child_profile(
+        db,
+        user.id,
+        household_id,
+        child_id,
+        req.display_name,
+        req.age_group,
+        req.version,
+    )
+    return ChildProfileSummary(
+        id=child.id,
+        household_id=child.household_id,
+        display_name=child.display_name,
+        age_group=child.age_group,
+        status=child.status,
+        version=child.version,
+        created_at=child.created_at,
+        updated_at=child.updated_at,
+    )
+
+
+@router.post(
+    "/households/{household_id}/children/{child_id}/archive",
+    response_model=ActionSuccessResponse,
+)
+def archive_child_profile(
+    household_id: uuid.UUID,
+    child_id: uuid.UUID,
+    req: ArchiveChildProfileRequest,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ActionSuccessResponse:
+    user, _ = auth
+    HouseholdService.archive_child_profile(
+        db,
+        user,
+        household_id,
+        child_id,
+        req.current_password,
+        req.version,
+    )
+    return ActionSuccessResponse(
+        success=True, message="Child profile has been archived."
+    )
+
+
+# --- GUARDIAN MANAGEMENT ENDPOINTS ---
+
+
+@router.post(
+    "/households/{household_id}/children/{child_id}/guardians/propose",
+    response_model=ActionSuccessResponse,
+)
+def propose_guardian(
+    household_id: uuid.UUID,
+    child_id: uuid.UUID,
+    req: ProposeGuardianRequest,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ActionSuccessResponse:
+    user, _ = auth
+    HouseholdService.propose_guardian(
+        db,
+        user,
+        household_id,
+        child_id,
+        req.proposed_adult_user_id,
+        req.current_password,
+    )
+    return ActionSuccessResponse(
+        success=True, message="Guardian invitation has been sent to the member."
+    )
+
+
+@router.post(
+    "/households/{household_id}/children/{child_id}/guardians/invitations/{invitation_id}/cancel",
+    response_model=ActionSuccessResponse,
+)
+def cancel_guardian_invitation(
+    household_id: uuid.UUID,
+    child_id: uuid.UUID,
+    invitation_id: uuid.UUID,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ActionSuccessResponse:
+    user, _ = auth
+    HouseholdService.cancel_guardian_invitation(
+        db, user.id, household_id, child_id, invitation_id
+    )
+    return ActionSuccessResponse(
+        success=True, message="Guardian invitation has been cancelled."
+    )
+
+
+@router.get(
+    "/households/{household_id}/guardian-invitations/pending",
+    response_model=GuardianInvitationListResponse,
+)
+def list_pending_guardian_invitations(
+    household_id: uuid.UUID,
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    db: Session = Depends(get_db),
+) -> GuardianInvitationListResponse:
+    user, _ = auth
+    response.headers["Cache-Control"] = "no-store, no-cache, private"
+    items = HouseholdService.list_my_pending_guardian_invitations(
+        db, user.id, household_id
+    )
+    return GuardianInvitationListResponse(
+        invitations=[GuardianInvitationReviewResponse(**item) for item in items]
+    )
+
+
+@router.post(
+    "/households/{household_id}/guardian-invitations/{invitation_id}/respond",
+    response_model=ActionSuccessResponse,
+)
+def respond_to_guardian_invitation(
+    household_id: uuid.UUID,
+    invitation_id: uuid.UUID,
+    accept: bool,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ActionSuccessResponse:
+    user, _ = auth
+    HouseholdService.respond_to_guardian_invitation(
+        db, user, household_id, invitation_id, accept=accept
+    )
+    msg = (
+        "Guardianship accepted successfully."
+        if accept
+        else "Guardianship invitation declined."
+    )
+    return ActionSuccessResponse(success=True, message=msg)
+
+
+@router.post(
+    "/households/{household_id}/children/{child_id}/guardians/relinquish",
+    response_model=ActionSuccessResponse,
+)
+def relinquish_guardianship(
+    household_id: uuid.UUID,
+    child_id: uuid.UUID,
+    req: RelinquishGuardianshipRequest,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ActionSuccessResponse:
+    user, _ = auth
+    HouseholdService.relinquish_guardianship(
+        db, user, household_id, child_id, req.current_password
+    )
+    return ActionSuccessResponse(
+        success=True, message="You have relinquished guardianship for this child."
+    )
+
+
+# --- PRIVACY PREFERENCES ENDPOINTS ---
+
+
+@router.get(
+    "/households/{household_id}/privacy-preferences",
+    response_model=PrivacyPreferenceResponse,
+)
+def get_privacy_preferences(
+    household_id: uuid.UUID,
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    db: Session = Depends(get_db),
+) -> PrivacyPreferenceResponse:
+    import json
+
+    user, _ = auth
+    response.headers["Cache-Control"] = "no-store, no-cache, private"
+    pref = HouseholdService.get_privacy_preferences(db, user.id, household_id)
+    selected_uuids = [
+        uuid.UUID(uid) for uid in json.loads(pref.selected_adult_ids or "[]")
+    ]
+    return PrivacyPreferenceResponse(
+        household_id=pref.household_id,
+        user_id=pref.user_id,
+        detail_visibility=pref.detail_visibility,
+        allow_matching=pref.allow_matching,
+        allow_busy_time=pref.allow_busy_time,
+        selected_adult_ids=selected_uuids,
+        version=pref.version,
+        updated_at=pref.updated_at,
+    )
+
+
+@router.put(
+    "/households/{household_id}/privacy-preferences",
+    response_model=PrivacyPreferenceResponse,
+)
+def update_privacy_preferences(
+    household_id: uuid.UUID,
+    req: UpdatePrivacyPreferenceRequest,
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> PrivacyPreferenceResponse:
+    import json
+
+    user, _ = auth
+    response.headers["Cache-Control"] = "no-store, no-cache, private"
+    pref = HouseholdService.update_privacy_preferences(
+        db,
+        user.id,
+        household_id,
+        req.detail_visibility,
+        req.allow_matching,
+        req.allow_busy_time,
+        req.selected_adult_ids,
+        req.version,
+    )
+    selected_uuids = [
+        uuid.UUID(uid) for uid in json.loads(pref.selected_adult_ids or "[]")
+    ]
+    return PrivacyPreferenceResponse(
+        household_id=pref.household_id,
+        user_id=pref.user_id,
+        detail_visibility=pref.detail_visibility,
+        allow_matching=pref.allow_matching,
+        allow_busy_time=pref.allow_busy_time,
+        selected_adult_ids=selected_uuids,
+        version=pref.version,
+        updated_at=pref.updated_at,
+    )

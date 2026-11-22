@@ -101,3 +101,114 @@ class LeaveHouseholdRequest(BaseModel):
 class ActionSuccessResponse(BaseModel):
     success: bool = True
     message: str | None = None
+
+
+# --- PHASE 1C.3: CHILD PROFILES & GUARDIANSHIP SCHEMAS ---
+
+
+class CreateChildProfileRequest(BaseModel):
+    display_name: str = Field(..., min_length=1, max_length=100)
+    age_group: str | None = Field(None, pattern="^(infant|toddler|child|teen)$")
+    confirm_management: bool = Field(
+        ...,
+        description="Explicit confirmation that the creator will manage this profile.",
+    )
+
+
+class UpdateChildProfileRequest(BaseModel):
+    display_name: str = Field(..., min_length=1, max_length=100)
+    age_group: str | None = Field(None, pattern="^(infant|toddler|child|teen)$")
+    version: int = Field(
+        ..., description="Expected current version for optimistic concurrency."
+    )
+
+
+class ArchiveChildProfileRequest(BaseModel):
+    current_password: str = Field(
+        ..., min_length=1, description="Server-verified reauthentication password."
+    )
+    version: int = Field(..., description="Expected current version.")
+
+
+class GuardianEntry(BaseModel):
+    user_id: uuid.UUID
+    display_name: str
+    status: str
+    is_current_user: bool = False
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ChildProfileSummary(BaseModel):
+    id: uuid.UUID
+    household_id: uuid.UUID
+    display_name: str
+    age_group: str | None
+    status: str
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ChildProfileDetailResponse(BaseModel):
+    child: ChildProfileSummary
+    guardians: list[GuardianEntry]
+
+
+class ChildProfileListResponse(BaseModel):
+    children: list[ChildProfileSummary]
+
+
+class ProposeGuardianRequest(BaseModel):
+    proposed_adult_user_id: uuid.UUID
+    current_password: str = Field(
+        ..., min_length=1, description="Server-verified reauthentication password."
+    )
+
+
+class GuardianInvitationReviewResponse(BaseModel):
+    invitation_id: uuid.UUID
+    child_id: uuid.UUID
+    child_display_name: str
+    proposing_guardian_name: str
+    expires_at: datetime
+    status: str
+
+
+class GuardianInvitationListResponse(BaseModel):
+    invitations: list[GuardianInvitationReviewResponse]
+
+
+class RelinquishGuardianshipRequest(BaseModel):
+    current_password: str = Field(
+        ..., min_length=1, description="Server-verified reauthentication password."
+    )
+
+
+# --- PHASE 1C.3: PRIVACY PREFERENCES SCHEMAS ---
+
+
+class PrivacyPreferenceResponse(BaseModel):
+    household_id: uuid.UUID
+    user_id: uuid.UUID
+    detail_visibility: str  # 'private', 'selected_adults', 'household'
+    allow_matching: bool
+    allow_busy_time: bool
+    selected_adult_ids: list[uuid.UUID]
+    version: int
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UpdatePrivacyPreferenceRequest(BaseModel):
+    detail_visibility: str = Field(..., pattern="^(private|selected_adults|household)$")
+    allow_matching: bool = False
+    allow_busy_time: bool = False
+    selected_adult_ids: list[uuid.UUID] = Field(default_factory=list)
+    version: int = Field(
+        ..., description="Expected current version for optimistic concurrency."
+    )

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { HouseholdShell } from './HouseholdShell'
 import { getInitials } from '../../shared/formatters'
+import { ManagedProfilesSection } from './ManagedProfilesSection'
 import {
   createInvitation,
   getInvitations,
@@ -220,6 +221,12 @@ export function AdminDashboardPage({
       availableHouseholds={availableHouseholds}
       onSelectHousehold={onSelectHousehold}
       currentUser={data.currentUser}
+      members={data.members.map((m) => ({
+        user_id: m.id,
+        display_name: m.displayName,
+        role: m.role,
+        is_current_user: m.isCurrentUser,
+      }))}
       onNavigate={onNavigate}
       onHouseholdLeaveSuccess={onHouseholdLeaveSuccess}
       isFixture={isFixture}
@@ -460,7 +467,20 @@ export function AdminDashboardPage({
           )}
         </section>
 
-        {/* 4. Upcoming Domain Feature Areas (Secondary & Informational) */}
+        {/* 4. Managed Child Profiles (Phase 1C.3) */}
+        <ManagedProfilesSection
+          householdId={data.household.id}
+          householdName={data.household.name}
+          members={data.members.map((m) => ({
+            user_id: m.id,
+            display_name: m.displayName,
+            role: m.role,
+            is_current_user: m.isCurrentUser,
+          }))}
+          isFixture={isFixture}
+        />
+
+        {/* 5. Upcoming Domain Feature Areas (Secondary & Informational) */}
         <section className="dashboard-card" aria-labelledby="features-heading">
           <h2 id="features-heading" className="card-heading" style={{ marginBottom: '0.75rem' }}>
             Upcoming capabilities

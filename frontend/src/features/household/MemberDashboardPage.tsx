@@ -1,5 +1,6 @@
 import { HouseholdShell } from './HouseholdShell'
 import { getInitials } from '../../shared/formatters'
+import { ManagedProfilesSection } from './ManagedProfilesSection'
 import './AdminDashboardPage.css'
 
 export interface HouseholdMemberViewModel {
@@ -77,6 +78,12 @@ export function MemberDashboardPage({
       availableHouseholds={availableHouseholds}
       onSelectHousehold={onSelectHousehold}
       currentUser={data.currentUser}
+      members={data.members.map((m) => ({
+        user_id: m.id,
+        display_name: m.displayName,
+        role: m.role,
+        is_current_user: m.isCurrentUser,
+      }))}
       onNavigate={onNavigate}
       onHouseholdLeaveSuccess={onHouseholdLeaveSuccess}
       isFixture={isFixture}
@@ -154,7 +161,20 @@ export function MemberDashboardPage({
           </div>
         </section>
 
-        {/* 3. Upcoming Domain Feature Areas (Secondary & Informational) */}
+        {/* 3. Managed Child Profiles (Phase 1C.3) */}
+        <ManagedProfilesSection
+          householdId={data.household.id}
+          householdName={data.household.name}
+          members={data.members.map((m) => ({
+            user_id: m.id,
+            display_name: m.displayName,
+            role: m.role,
+            is_current_user: m.isCurrentUser,
+          }))}
+          isFixture={isFixture}
+        />
+
+        {/* 4. Upcoming Domain Feature Areas (Secondary & Informational) */}
         <section className="dashboard-card" aria-labelledby="member-features-heading">
           <h2 id="member-features-heading" className="card-heading" style={{ marginBottom: '0.75rem' }}>
             Upcoming capabilities

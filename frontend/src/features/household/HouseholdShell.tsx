@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect, type ReactNode } from 'react'
 import { getInitials } from '../../shared/formatters'
 import { logoutUser } from '../../api/auth'
-import { leaveHousehold } from '../../api/households'
+import { leaveHousehold, type MemberDirectoryEntry } from '../../api/households'
 import { AccountSecurityModal } from '../auth/AccountSecurityModal'
+import { HouseholdPrivacyModal } from './HouseholdPrivacyModal'
 import './AdminDashboardPage.css'
 
 export interface SharedHouseholdContext {
@@ -22,6 +23,7 @@ interface HouseholdShellProps {
   availableHouseholds?: SharedHouseholdContext[]
   onSelectHousehold?: (householdId: string) => void
   currentUser: SharedUserContext
+  members?: MemberDirectoryEntry[]
   onNavigate: (route: string) => void
   onHouseholdLeaveSuccess?: () => void
   activeNav?: 'overview'
@@ -35,6 +37,7 @@ export function HouseholdShell({
   availableHouseholds = [],
   onSelectHousehold,
   currentUser,
+  members = [],
   onNavigate,
   onHouseholdLeaveSuccess,
   isFixture = false,
@@ -44,6 +47,7 @@ export function HouseholdShell({
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const [householdMenuOpen, setHouseholdMenuOpen] = useState(false)
   const [securityModalOpen, setSecurityModalOpen] = useState(false)
+  const [privacyModalOpen, setPrivacyModalOpen] = useState(false)
   const [leaveModalOpen, setLeaveModalOpen] = useState(false)
   const [leaveError, setLeaveError] = useState<string | null>(null)
   const [isLeaving, setIsLeaving] = useState(false)
@@ -237,6 +241,17 @@ export function HouseholdShell({
                   role="menuitem"
                   onClick={() => {
                     setAccountMenuOpen(false)
+                    setPrivacyModalOpen(true)
+                  }}
+                >
+                  Household privacy
+                </button>
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false)
                     setLeaveError(null)
                     setLeaveModalOpen(true)
                   }}
@@ -287,6 +302,14 @@ export function HouseholdShell({
           setSecurityModalOpen(false)
           onNavigate('/login')
         }}
+      />
+
+      <HouseholdPrivacyModal
+        isOpen={privacyModalOpen}
+        onClose={() => setPrivacyModalOpen(false)}
+        householdId={household.id}
+        householdName={household.name}
+        members={members}
       />
 
       {/* Leave Household Confirmation Modal */}
