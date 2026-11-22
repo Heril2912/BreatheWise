@@ -28,6 +28,7 @@ interface MemberDashboardPageProps {
   data?: HouseholdMemberViewModel
   availableHouseholds?: Array<{ id: string; name: string; timezone: string }>
   onSelectHousehold?: (householdId: string) => void
+  onHouseholdLeaveSuccess?: () => void
   isFixture?: boolean
 }
 
@@ -67,6 +68,7 @@ export function MemberDashboardPage({
   data = DEFAULT_MEMBER_FIXTURE,
   availableHouseholds = [],
   onSelectHousehold,
+  onHouseholdLeaveSuccess,
   isFixture = false,
 }: MemberDashboardPageProps) {
   return (
@@ -76,6 +78,7 @@ export function MemberDashboardPage({
       onSelectHousehold={onSelectHousehold}
       currentUser={data.currentUser}
       onNavigate={onNavigate}
+      onHouseholdLeaveSuccess={onHouseholdLeaveSuccess}
       isFixture={isFixture}
       fixtureNoticeText="Viewing the adult member dashboard with synthetic fixture data. Excluded from production builds."
     >

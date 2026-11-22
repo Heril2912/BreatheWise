@@ -1,19 +1,31 @@
 import { useState, useRef, type FormEvent } from 'react'
 import '../login/LoginPage.css'
 import './Onboarding.css'
+import {
+  reviewInvitation,
+  acceptInvitation,
+  type InvitationReviewResponse,
+} from '../../api/households'
 
 interface JoinHouseholdPageProps {
   onNavigate: (route: string) => void
+  onJoinedSuccess?: (householdId: string) => void
 }
 
-export function JoinHouseholdPage({ onNavigate }: JoinHouseholdPageProps) {
+export function JoinHouseholdPage({ onNavigate, onJoinedSuccess }: JoinHouseholdPageProps) {
   const [tokenInput, setTokenInput] = useState('')
   const [tokenError, setTokenError] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
+  const [statusType, setStatusType] = useState<'info' | 'error' | 'success'>('info')
+  const [isSubmitting, setIsSubmitting] = useState(false)
+
+  // Two-phase review flow
+  const [reviewedData, setReviewedData] = useState<InvitationReviewResponse | null>(null)
+  const [activeToken, setActiveToken] = useState<string>('')
 
   const tokenInputRef = useRef<HTMLInputElement>(null)
 
-  const handleReview = (e: FormEvent) => {
+  const handleReview = async (e: FormEvent) => {
     e.preventDefault()
     setStatusMessage(null)
 
@@ -25,8 +37,54 @@ export function JoinHouseholdPage({ onNavigate }: JoinHouseholdPageProps) {
     }
 
     setTokenError(null)
-    // Honest handling: Invitation verification endpoint is not connected yet
-    setStatusMessage('Invitation review will be available when household setup is connected.')
+    setIsSubmitting(true)
+    try {
+      const data = await reviewInvitation(trimmed)
+      setReviewedData(data)
+      setActiveToken(trimmed)
+      setStatusType('info')
+      setStatusMessage(null)
+    } catch (err: unknown) {
+      setReviewedData(null)
+      setStatusType('error')
+      setStatusMessage(
+        err instanceof Error ? err.message : 'Invalid or expired invitation token.'
+      )
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const handleAccept = async () => {
+    if (!activeToken) return
+    setIsSubmitting(true)
+    setStatusMessage(null)
+    try {
+      const result = await acceptInvitation(activeToken)
+      setStatusType('success')
+      if (result.already_member) {
+        setStatusMessage(
+          `You are already an active member of ${result.household.name}. Redirecting to your dashboard...`
+        )
+      } else {
+        setStatusMessage(
+          `Welcome to ${result.household.name}! Redirecting to your dashboard...`
+        )
+      }
+      setTimeout(() => {
+        if (onJoinedSuccess) {
+          onJoinedSuccess(result.household.id)
+        } else {
+          onNavigate('/dashboard')
+        }
+      }, 1200)
+    } catch (err: unknown) {
+      setStatusType('error')
+      setStatusMessage(
+        err instanceof Error ? err.message : 'Unable to join household.'
+      )
+      setIsSubmitting(false)
+    }
   }
 
   return (
@@ -114,58 +172,139 @@ export function JoinHouseholdPage({ onNavigate }: JoinHouseholdPageProps) {
           </div>
 
           {statusMessage && (
-            <div className="status-banner status-banner-info" role="status" aria-live="polite">
+            <div
+              className={`status-banner ${
+                statusType === 'error'
+                  ? 'status-banner-error'
+                  : statusType === 'success'
+                  ? 'status-banner-success'
+                  : 'status-banner-info'
+              }`}
+              role="status"
+              aria-live="polite"
+            >
               <span>{statusMessage}</span>
             </div>
           )}
 
-          <form onSubmit={handleReview} noValidate>
-            <div className="input-group">
-              <label htmlFor="invitation-token" className="input-label">
-                Invitation code or token
-              </label>
-              <div className="input-wrapper">
-                <input
-                  ref={tokenInputRef}
-                  id="invitation-token"
-                  type="text"
-                  className={`text-input ${tokenError ? 'has-error' : ''}`}
-                  value={tokenInput}
-                  onChange={(e) => {
-                    setTokenInput(e.target.value)
-                    if (tokenError) setTokenError(null)
-                  }}
-                  placeholder="Paste invitation code here"
-                  autoComplete="off"
-                  spellCheck="false"
-                  aria-invalid={Boolean(tokenError)}
-                  aria-describedby={tokenError ? 'token-error-msg' : 'token-hint'}
-                />
-              </div>
-              <div id="token-hint" style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)', marginTop: '0.25rem' }}>
-                Tokens are single-use or time-bounded credentials created by a household administrator.
-              </div>
-              {tokenError && (
-                <div id="token-error-msg" className="input-error-msg" role="alert">
-                  {tokenError}
+          {!reviewedData ? (
+            <form onSubmit={handleReview} noValidate>
+              <div className="input-group">
+                <label htmlFor="invitation-token" className="input-label">
+                  Invitation code or token
+                </label>
+                <div className="input-wrapper">
+                  <input
+                    ref={tokenInputRef}
+                    id="invitation-token"
+                    type="text"
+                    className={`text-input ${tokenError ? 'has-error' : ''}`}
+                    value={tokenInput}
+                    onChange={(e) => {
+                      setTokenInput(e.target.value)
+                      if (tokenError) setTokenError(null)
+                    }}
+                    placeholder="Paste invitation code here"
+                    autoComplete="off"
+                    spellCheck="false"
+                    aria-invalid={Boolean(tokenError)}
+                    aria-describedby={tokenError ? 'token-error-msg' : 'token-hint'}
+                    disabled={isSubmitting}
+                  />
                 </div>
-              )}
-            </div>
+                <div
+                  id="token-hint"
+                  style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)', marginTop: '0.25rem' }}
+                >
+                  Tokens are single-use credentials created by an active household administrator.
+                </div>
+                {tokenError && (
+                  <div id="token-error-msg" className="input-error-msg" role="alert">
+                    {tokenError}
+                  </div>
+                )}
+              </div>
 
-            <button type="submit" className="submit-btn" style={{ marginTop: '0.75rem' }}>
-              Review invitation
-            </button>
-
-            <div className="form-footer">
               <button
-                type="button"
-                className="inline-action-btn"
-                onClick={() => onNavigate('/onboarding/household')}
+                type="submit"
+                className="submit-btn"
+                style={{ marginTop: '0.75rem' }}
+                disabled={isSubmitting}
               >
-                ← Back to options
+                {isSubmitting ? 'Checking token...' : 'Review invitation'}
               </button>
+
+              <div className="form-footer">
+                <button
+                  type="button"
+                  className="inline-action-btn"
+                  onClick={() => onNavigate('/onboarding/household')}
+                >
+                  ← Back to options
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="invitation-review-card" style={{ marginTop: '1rem' }}>
+              <div
+                style={{
+                  border: '1px solid var(--color-warm-border)',
+                  borderRadius: '8px',
+                  padding: '1.25rem',
+                  backgroundColor: 'var(--color-warm-surface)',
+                  marginBottom: '1.25rem',
+                }}
+              >
+                <h3
+                  style={{
+                    margin: '0 0 0.5rem 0',
+                    fontSize: '1.125rem',
+                    color: 'var(--color-ink-primary)',
+                  }}
+                >
+                  {reviewedData.household_name}
+                </h3>
+                <div style={{ fontSize: '0.875rem', color: 'var(--color-ink-secondary)', marginBottom: '0.5rem' }}>
+                  Offered role:{' '}
+                  <span
+                    style={{
+                      fontWeight: 600,
+                      textTransform: 'capitalize',
+                      color: 'var(--color-ink-primary)',
+                    }}
+                  >
+                    {reviewedData.role_offered}
+                  </span>
+                </div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+                  Expires: {new Date(reviewedData.expires_at).toLocaleDateString()}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.75rem', flexDirection: 'column' }}>
+                <button
+                  type="button"
+                  className="submit-btn"
+                  onClick={handleAccept}
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting ? 'Joining...' : `Join ${reviewedData.household_name}`}
+                </button>
+                <button
+                  type="button"
+                  className="inline-action-btn"
+                  onClick={() => {
+                    setReviewedData(null)
+                    setActiveToken('')
+                    setStatusMessage(null)
+                  }}
+                  disabled={isSubmitting}
+                >
+                  Cancel / Enter different code
+                </button>
+              </div>
             </div>
-          </form>
+          )}
         </div>
       </main>
     </div>

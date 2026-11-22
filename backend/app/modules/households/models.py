@@ -30,6 +30,9 @@ class Household(Base):
     memberships: Mapped[list[Membership]] = relationship(
         "Membership", back_populates="household", cascade="all, delete-orphan"
     )
+    invitations: Mapped[list[HouseholdInvitation]] = relationship(
+        "HouseholdInvitation", back_populates="household", cascade="all, delete-orphan"
+    )
 
 
 class Membership(Base):
@@ -70,6 +73,7 @@ class Membership(Base):
         UniqueConstraint("household_id", "user_id", name="uq_household_user"),
         Index("ix_memberships_user_status", "user_id", "status"),
         Index("ix_memberships_household_status", "household_id", "status"),
+        Index("ix_memberships_household_role_status", "household_id", "role", "status"),
     )
 
 
@@ -98,4 +102,61 @@ class HouseholdCreationIdempotency(Base):
 
     __table_args__ = (
         UniqueConstraint("user_id", "idempotency_key", name="uq_user_idempotency_key"),
+    )
+
+
+class HouseholdInvitation(Base):
+    __tablename__ = "household_invitations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    household_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("households.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    # SHA-256 of the 256-bit cryptographically secure token
+    token_hash: Mapped[str] = mapped_column(
+        String(64), unique=True, index=True, nullable=False
+    )
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="member")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    accepted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    household: Mapped[Household] = relationship(
+        "Household", back_populates="invitations"
+    )
+    created_by_user = relationship("User", foreign_keys=[created_by_user_id])
+    accepted_by_user = relationship("User", foreign_keys=[accepted_by_user_id])
+
+    __table_args__ = (
+        Index(
+            "ix_invitations_household_revoked_accepted",
+            "household_id",
+            "revoked_at",
+            "accepted_at",
+        ),
     )

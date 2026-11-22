@@ -241,7 +241,15 @@ export function App() {
   }
 
   if (currentPath === '/onboarding/household/join') {
-    return <JoinHouseholdPage onNavigate={handleNavigate} />
+    return (
+      <JoinHouseholdPage
+        onNavigate={handleNavigate}
+        onJoinedSuccess={async (joinedHhId) => {
+          await refreshHouseholdContext(joinedHhId)
+          handleNavigate('/dashboard')
+        }}
+      />
+    )
   }
 
   // Explicit dev fixture routes
@@ -300,6 +308,11 @@ export function App() {
           data={adminData}
           availableHouseholds={availableContexts}
           onSelectHousehold={handleSelectHousehold}
+          onMembersChanged={() => refreshHouseholdContext(activeHousehold.id)}
+          onHouseholdLeaveSuccess={async () => {
+            await refreshHouseholdContext()
+            handleNavigate('/onboarding/household')
+          }}
           isFixture={false}
         />
       )
@@ -331,6 +344,10 @@ export function App() {
           data={memberData}
           availableHouseholds={availableContexts}
           onSelectHousehold={handleSelectHousehold}
+          onHouseholdLeaveSuccess={async () => {
+            await refreshHouseholdContext()
+            handleNavigate('/onboarding/household')
+          }}
           isFixture={false}
         />
       )

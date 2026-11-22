@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, type ReactNode } from 'react'
 import { getInitials } from '../../shared/formatters'
 import { logoutUser } from '../../api/auth'
+import { leaveHousehold } from '../../api/households'
 import { AccountSecurityModal } from '../auth/AccountSecurityModal'
 import './AdminDashboardPage.css'
 
@@ -22,6 +23,7 @@ interface HouseholdShellProps {
   onSelectHousehold?: (householdId: string) => void
   currentUser: SharedUserContext
   onNavigate: (route: string) => void
+  onHouseholdLeaveSuccess?: () => void
   activeNav?: 'overview'
   isFixture?: boolean
   fixtureNoticeText?: string
@@ -34,6 +36,7 @@ export function HouseholdShell({
   onSelectHousehold,
   currentUser,
   onNavigate,
+  onHouseholdLeaveSuccess,
   isFixture = false,
   fixtureNoticeText = 'Development inspection: Viewing with synthetic fixture data. Excluded from production builds.',
   children,
@@ -41,6 +44,9 @@ export function HouseholdShell({
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const [householdMenuOpen, setHouseholdMenuOpen] = useState(false)
   const [securityModalOpen, setSecurityModalOpen] = useState(false)
+  const [leaveModalOpen, setLeaveModalOpen] = useState(false)
+  const [leaveError, setLeaveError] = useState<string | null>(null)
+  const [isLeaving, setIsLeaving] = useState(false)
   const accountMenuRef = useRef<HTMLDivElement>(null)
   const householdMenuRef = useRef<HTMLDivElement>(null)
 
@@ -229,6 +235,19 @@ export function HouseholdShell({
                   type="button"
                   className="dropdown-item"
                   role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false)
+                    setLeaveError(null)
+                    setLeaveModalOpen(true)
+                  }}
+                  style={{ color: '#b91c1c' }}
+                >
+                  Leave household
+                </button>
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  role="menuitem"
                   onClick={handleSignOut}
                 >
                   Sign out
@@ -269,6 +288,114 @@ export function HouseholdShell({
           onNavigate('/login')
         }}
       />
+
+      {/* Leave Household Confirmation Modal */}
+      {leaveModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="leave-modal-title"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 36, 29, 0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            zIndex: 100,
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isLeaving) setLeaveModalOpen(false)
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: 'var(--color-warm-surface)',
+              borderRadius: '8px',
+              maxWidth: '440px',
+              width: '100%',
+              padding: '1.5rem',
+              boxShadow: '0 10px 25px rgba(0, 0, 0, 0.1)',
+            }}
+          >
+            <h2
+              id="leave-modal-title"
+              style={{
+                margin: '0 0 0.5rem 0',
+                fontSize: '1.25rem',
+                color: 'var(--color-ink-primary)',
+              }}
+            >
+              Leave {household.name}?
+            </h2>
+            <p
+              style={{
+                margin: '0 0 1rem 0',
+                fontSize: '0.875rem',
+                color: 'var(--color-ink-secondary)',
+                lineHeight: 1.5,
+              }}
+            >
+              You will forfeit access to this household’s plans, member directory, and shared
+              activities. Your account and personal credentials remain intact.
+            </p>
+
+            {leaveError && (
+              <div
+                className="status-banner status-banner-error"
+                role="alert"
+                style={{ marginBottom: '1rem' }}
+              >
+                <span>{leaveError}</span>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="inline-action-btn"
+                onClick={() => setLeaveModalOpen(false)}
+                disabled={isLeaving}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="submit-btn"
+                style={{
+                  backgroundColor: '#b91c1c',
+                  borderColor: '#b91c1c',
+                  width: 'auto',
+                  padding: '0.5rem 1rem',
+                }}
+                disabled={isLeaving}
+                onClick={async () => {
+                  setIsLeaving(true)
+                  setLeaveError(null)
+                  try {
+                    await leaveHousehold(household.id)
+                    setLeaveModalOpen(false)
+                    if (onHouseholdLeaveSuccess) {
+                      onHouseholdLeaveSuccess()
+                    } else {
+                      onNavigate('/onboarding/household')
+                    }
+                  } catch (err: unknown) {
+                    setLeaveError(
+                      err instanceof Error ? err.message : 'Unable to leave household.'
+                    )
+                  } finally {
+                    setIsLeaving(false)
+                  }
+                }}
+              >
+                {isLeaving ? 'Leaving...' : 'Confirm Leave'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -121,3 +121,127 @@ export async function getHouseholdMembers(
 ): Promise<MemberDirectoryResponse> {
   return request<MemberDirectoryResponse>(`/households/${householdId}/members`)
 }
+
+export interface InvitationCreateResponse {
+  id: string
+  household_id: string
+  role: 'member'
+  token: string
+  created_at: string
+  expires_at: string
+}
+
+export interface InvitationMetadata {
+  id: string
+  household_id: string
+  role: 'member'
+  created_at: string
+  expires_at: string
+  status: 'pending' | 'accepted' | 'expired' | 'revoked'
+}
+
+export interface InvitationListResponse {
+  invitations: InvitationMetadata[]
+}
+
+export interface InvitationReviewResponse {
+  household_name: string
+  role_offered: 'member'
+  expires_at: string
+}
+
+export interface InvitationAcceptResponse {
+  household: HouseholdSummary
+  current_membership: {
+    role: 'administrator' | 'member'
+    status: 'active' | 'inactive'
+    joined_at: string
+  }
+  already_member: boolean
+}
+
+export interface ActionSuccessResponse {
+  success: boolean
+  message: string
+}
+
+export async function createInvitation(
+  householdId: string
+): Promise<InvitationCreateResponse> {
+  return request<InvitationCreateResponse>(`/households/${householdId}/invitations`, {
+    method: 'POST',
+  })
+}
+
+export async function getInvitations(
+  householdId: string
+): Promise<InvitationListResponse> {
+  return request<InvitationListResponse>(`/households/${householdId}/invitations`)
+}
+
+export async function revokeInvitation(
+  householdId: string,
+  invitationId: string
+): Promise<ActionSuccessResponse> {
+  return request<ActionSuccessResponse>(
+    `/households/${householdId}/invitations/${invitationId}/revoke`,
+    {
+      method: 'POST',
+    }
+  )
+}
+
+export async function reviewInvitation(
+  token: string
+): Promise<InvitationReviewResponse> {
+  return request<InvitationReviewResponse>('/household-invitations/review', {
+    method: 'POST',
+    body: JSON.stringify({ token }),
+  })
+}
+
+export async function acceptInvitation(
+  token: string
+): Promise<InvitationAcceptResponse> {
+  return request<InvitationAcceptResponse>('/household-invitations/accept', {
+    method: 'POST',
+    body: JSON.stringify({ token }),
+  })
+}
+
+export async function changeMemberRole(
+  householdId: string,
+  userId: string,
+  newRole: 'administrator' | 'member',
+  currentPassword: string
+): Promise<ActionSuccessResponse> {
+  return request<ActionSuccessResponse>(
+    `/households/${householdId}/members/${userId}/role`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ new_role: newRole, current_password: currentPassword }),
+    }
+  )
+}
+
+export async function removeMember(
+  householdId: string,
+  userId: string,
+  currentPassword: string
+): Promise<ActionSuccessResponse> {
+  return request<ActionSuccessResponse>(
+    `/households/${householdId}/members/${userId}/remove`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ current_password: currentPassword }),
+    }
+  )
+}
+
+export async function leaveHousehold(
+  householdId: string
+): Promise<ActionSuccessResponse> {
+  return request<ActionSuccessResponse>(`/households/${householdId}/leave`, {
+    method: 'POST',
+  })
+}

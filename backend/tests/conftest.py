@@ -7,7 +7,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.modules.households.models
-import app.modules.households.models  # noqa: F401
 import app.modules.identity.models  # noqa: F401
 from app.core.database import Base, get_db
 from app.core.rate_limit import auth_rate_limiter, recovery_rate_limiter
