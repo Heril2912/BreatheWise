@@ -325,14 +325,16 @@ class IdentityService:
                 detail="Invalid recovery code or account details.",
             )
 
-        # Look for valid active codes for this user
+        # Look for valid active codes for this user with row locking
         active_codes = (
             db.execute(
-                select(RecoveryCode).where(
+                select(RecoveryCode)
+                .where(
                     RecoveryCode.user_id == user.id,
                     RecoveryCode.consumed_at.is_(None),
                     RecoveryCode.invalidated_at.is_(None),
                 )
+                .with_for_update()
             )
             .scalars()
             .all()
