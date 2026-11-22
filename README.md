@@ -89,6 +89,7 @@ Ensure the credentials in `backend/.env` match those configured in root `.env`. 
 
 ### 2. Backend Virtual Environment & Installation
 
+#### macOS / Linux
 ```bash
 cd backend
 python3 -m venv .venv
@@ -98,12 +99,70 @@ python -m pip install -r requirements-dev.txt
 cd ..
 ```
 
-### 3. Frontend Installation
+#### Windows (PowerShell) *(Untested in primary CI)*
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements-dev.txt
+cd ..
+```
+
+### 3. Database Schema Migrations
+
+Ensure PostgreSQL is running (either via `docker compose up -d postgres` or your local PostgreSQL server specified via `DATABASE_URL`), then apply Alembic migrations:
+
+```bash
+cd backend
+# With virtual environment activated:
+alembic upgrade head
+cd ..
+```
+
+### 4. Frontend Installation
 
 ```bash
 cd frontend
 npm ci
 cd ..
+```
+
+---
+
+## Alternative: Native PostgreSQL (without Docker)
+
+If you prefer running PostgreSQL natively rather than using Docker:
+1. Ensure PostgreSQL 16+ is running locally.
+2. Create the database and user:
+   ```sql
+   CREATE USER breathewise_user WITH PASSWORD 'root1234';
+   CREATE DATABASE breathewise OWNER breathewise_user;
+   ```
+3. Update `backend/.env` with your native connection string:
+   ```bash
+   DATABASE_URL=postgresql+psycopg://breathewise_user:root1234@localhost:5432/breathewise
+   ```
+4. Run migrations: `cd backend && alembic upgrade head`.
+
+---
+
+## Running Automated Verification & Tests
+
+### Backend Unit & Integration Tests
+```bash
+cd backend
+source .venv/bin/activate
+pytest -v
+ruff check .
+ruff format --check .
+```
+
+### Frontend Typecheck, Lint & Production Build
+```bash
+cd frontend
+npm run lint
+npm run build
 ```
 
 ---
