@@ -1,6 +1,14 @@
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { HouseholdShell } from './HouseholdShell'
 import { getInitials } from '../../shared/formatters'
 import { ManagedProfilesSection } from './ManagedProfilesSection'
+import { HouseholdPrivacyModal } from './HouseholdPrivacyModal'
+import { AccountSecurityModal } from '../auth/AccountSecurityModal'
+import {
+  getMyPendingGuardianInvitations,
+  respondToGuardianInvitation,
+  type GuardianInvitationReviewResponse,
+} from '../../api/households'
 import './AdminDashboardPage.css'
 
 export interface HouseholdMemberViewModel {
@@ -72,6 +80,90 @@ export function MemberDashboardPage({
   onHouseholdLeaveSuccess,
   isFixture = false,
 }: MemberDashboardPageProps) {
+  // Guardian invitations state
+  const [pendingGuardianInvs, setPendingGuardianInvs] = useState<
+    GuardianInvitationReviewResponse[]
+  >([])
+  const [isLoadingGuardianInvs, setIsLoadingGuardianInvs] = useState(false)
+  const [guardianInvsError, setGuardianInvsError] = useState<string | null>(null)
+  const [respondingInvId, setRespondingInvId] = useState<string | null>(null)
+  const [guardianActionFeedback, setGuardianActionFeedback] = useState<string | null>(null)
+
+  // Direct modal controls for quick actions
+  const [privacyModalOpen, setPrivacyModalOpen] = useState(false)
+  const [securityModalOpen, setSecurityModalOpen] = useState(false)
+
+  // Section anchor scroll helper
+  const scrollToSection = (sectionId: string) => {
+    const el = document.getElementById(sectionId)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth' })
+      el.focus({ preventScroll: true })
+    }
+  }
+
+  // Ref for focus restoration after modal
+  const lastModalTriggerRef = useRef<HTMLButtonElement | null>(null)
+
+  const fetchGuardianInvitations = useCallback(async () => {
+    if (isFixture) return
+    setIsLoadingGuardianInvs(true)
+    setGuardianInvsError(null)
+    try {
+      const res = await getMyPendingGuardianInvitations(data.household.id)
+      setPendingGuardianInvs(res.invitations)
+    } catch (err: unknown) {
+      setPendingGuardianInvs([])
+      setGuardianInvsError(
+        err instanceof Error ? err.message : 'Unable to check guardian invitations.'
+      )
+    } finally {
+      setIsLoadingGuardianInvs(false)
+    }
+  }, [data.household.id, isFixture])
+
+  useEffect(() => {
+    let ignore = false
+    if (!isFixture) {
+      getMyPendingGuardianInvitations(data.household.id)
+        .then((res) => {
+          if (!ignore) {
+            setPendingGuardianInvs(res.invitations)
+            setIsLoadingGuardianInvs(false)
+          }
+        })
+        .catch((err: unknown) => {
+          if (!ignore) {
+            setPendingGuardianInvs([])
+            setGuardianInvsError(
+              err instanceof Error ? err.message : 'Unable to check guardian invitations.'
+            )
+            setIsLoadingGuardianInvs(false)
+          }
+        })
+    }
+    return () => {
+      ignore = true
+    }
+  }, [data.household.id, isFixture])
+
+  const handleRespondGuardianInvitation = async (invitationId: string, accept: boolean) => {
+    setRespondingInvId(invitationId)
+    setGuardianInvsError(null)
+    try {
+      const res = await respondToGuardianInvitation(data.household.id, invitationId, accept)
+      setGuardianActionFeedback(res.message || (accept ? 'Guardianship accepted.' : 'Invitation declined.'))
+      await fetchGuardianInvitations()
+      setTimeout(() => setGuardianActionFeedback(null), 4000)
+    } catch (err: unknown) {
+      setGuardianInvsError(
+        err instanceof Error ? err.message : 'Action failed.'
+      )
+    } finally {
+      setRespondingInvId(null)
+    }
+  }
+
   return (
     <HouseholdShell
       household={data.household}
@@ -89,44 +181,232 @@ export function MemberDashboardPage({
       isFixture={isFixture}
       fixtureNoticeText="Viewing the adult member dashboard with synthetic fixture data. Excluded from production builds."
     >
-      <div className="page-header">
-        <h1 className="page-title">Your household</h1>
-        <p className="page-subtitle">
-          Welcome to {data.household.name}. Coordinate schedules, journeys, and air actions as an adult member.
-        </p>
-      </div>
+      {/* A. Heading and Welcome Lockup */}
+      <header className="page-header admin-overview-header">
+        <div className="admin-overview-header-copy">
+          <h1 className="page-title">Your household</h1>
+          <p className="page-subtitle">
+            Welcome to <strong className="admin-overview-hh-name">{data.household.name}</strong>. Coordinate daily schedules, eco-journeys, and home air actions as an adult member.
+          </p>
+        </div>
+      </header>
+
+      {/* Global In-Page Status Notification */}
+      {guardianActionFeedback && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="status-banner status-banner-success"
+          style={{ marginBottom: '1.25rem' }}
+        >
+          <span>{guardianActionFeedback}</span>
+        </div>
+      )}
+
+      {/* C. Guardian Invitation Attention Area */}
+      {isLoadingGuardianInvs && !isFixture ? (
+        <div className="dashboard-card" style={{ padding: '1rem 1.5rem', marginBottom: '1.75rem' }}>
+          <div className="invitations-loading-state" role="status">
+            <span className="loading-spinner" aria-hidden="true" />
+            <span>Checking guardian requests...</span>
+          </div>
+        </div>
+      ) : guardianInvsError && !isFixture ? (
+        <div className="dashboard-card" style={{ marginBottom: '1.75rem', borderColor: '#fca5a5' }}>
+          <div className="status-banner status-banner-error" style={{ margin: 0 }}>
+            <span>{guardianInvsError}</span>
+            <button
+              type="button"
+              className="inline-action-btn"
+              style={{ marginLeft: '0.75rem', textDecoration: 'underline' }}
+              onClick={fetchGuardianInvitations}
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      ) : pendingGuardianInvs.length > 0 ? (
+        <section
+          className="dashboard-card"
+          aria-labelledby="guardian-invites-heading"
+          style={{
+            backgroundColor: '#eff6ff',
+            borderColor: '#bfdbfe',
+            marginBottom: '1.75rem',
+          }}
+        >
+          <div className="card-header-row" style={{ marginBottom: '0.75rem' }}>
+            <h2 id="guardian-invites-heading" className="card-heading" style={{ color: '#1e3a8a', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path d="M10 2a6 6 0 00-6 6v3.586l-.707.707A1 1 0 004 14h12a1 1 0 00.707-1.707L16 11.586V8a6 6 0 00-6-6zM10 18a3 3 0 01-3-3h6a3 3 0 01-3 3z" />
+              </svg>
+              Guardian invitations requiring your decision ({pendingGuardianInvs.length})
+            </h2>
+          </div>
+          <p style={{ margin: '0 0 1rem 0', fontSize: '0.8125rem', color: '#1e40af', lineHeight: 1.45 }}>
+            Another guardian in {data.household.name} has proposed sharing care coordination for a child profile. Review and respond:
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
+            {pendingGuardianInvs.map((inv) => (
+              <div
+                key={inv.invitation_id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  backgroundColor: '#fff',
+                  padding: '0.75rem 1rem',
+                  borderRadius: '6px',
+                  border: '1px solid #dbeafe',
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-ink-primary)' }}>
+                    {inv.child_display_name}
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)', marginTop: '0.125rem' }}>
+                    Proposed by: {inv.proposing_guardian_name} · Expires: {new Date(inv.expires_at).toLocaleDateString()}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    className="card-action-btn"
+                    style={{ fontSize: '0.75rem', padding: '0.3rem 0.75rem' }}
+                    disabled={respondingInvId === inv.invitation_id}
+                    onClick={() => handleRespondGuardianInvitation(inv.invitation_id, true)}
+                  >
+                    Accept guardianship
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-action-btn"
+                    style={{ fontSize: '0.75rem', color: '#b91c1c' }}
+                    disabled={respondingInvId === inv.invitation_id}
+                    onClick={() => handleRespondGuardianInvitation(inv.invitation_id, false)}
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       <div className="dashboard-grid">
-        {/* 1. Welcome and Space Introduction */}
-        <section className="dashboard-card" aria-labelledby="member-welcome-heading">
-          <h2 id="member-welcome-heading" className="card-heading" style={{ marginBottom: '0.5rem' }}>
-            Household workspace
-          </h2>
-          <p style={{ margin: '0 0 1rem 0', fontSize: '0.875rem', lineHeight: 1.5, color: 'var(--color-ink-secondary)' }}>
-            This is your shared household space in <strong>{data.household.name}</strong>. Here you coordinate with other members while keeping full control over your private schedules and personal account credentials.
+        {/* B. Relevant Member Actions Bar / Quick Navigation */}
+        <section className="dashboard-card" aria-labelledby="member-actions-heading">
+          <div className="card-header-row" style={{ marginBottom: '0.5rem' }}>
+            <h2 id="member-actions-heading" className="card-heading">
+              Your member controls
+            </h2>
+          </div>
+          <p className="section-description" style={{ marginBottom: '1rem' }}>
+            Direct access to your authorized household coordination destinations and personal privacy settings:
           </p>
 
           <div
             style={{
-              padding: '0.75rem 0.875rem',
-              backgroundColor: 'var(--color-warm-muted)',
-              border: '1px solid var(--color-warm-border)',
-              borderRadius: '6px',
-              fontSize: '0.8125rem',
-              lineHeight: 1.45,
-              color: 'var(--color-ink-secondary)',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+              gap: '0.875rem',
             }}
           >
-            <strong>Privacy boundaries:</strong> Household administrators manage membership invitations and household settings. They cannot view your private calendar titles, personal destinations, or account passwords.
+            <button
+              type="button"
+              className="card-action-btn"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.625rem',
+                padding: '0.75rem 1rem',
+                textAlign: 'left',
+              }}
+              onClick={() => scrollToSection('managed-profiles-heading')}
+            >
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" style={{ color: 'var(--color-forest-700)' }}>
+                <path d="M9 6a3 3 0 11-6 0 3 3 0 016 0zM17 6a3 3 0 11-6 0 3 3 0 016 0zM12.93 17c.046-.327.07-.66.07-1a6.97 6.97 0 00-1.5-4.33A5 5 0 0119 16v1h-6.07zM6 11a5 5 0 015 5v1H1v-1a5 5 0 015-5z" />
+              </svg>
+              <div>
+                <strong style={{ display: 'block', fontSize: '0.875rem', color: 'var(--color-ink-primary)' }}>
+                  Managed profiles
+                </strong>
+                <span style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+                  View children you manage
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              className="card-action-btn"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.625rem',
+                padding: '0.75rem 1rem',
+                textAlign: 'left',
+              }}
+              onClick={(e) => {
+                lastModalTriggerRef.current = e.currentTarget
+                setPrivacyModalOpen(true)
+              }}
+            >
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" style={{ color: 'var(--color-forest-700)' }}>
+                <path fillRule="evenodd" d="M10 1.944A11.954 11.954 0 012.166 5C2.056 5.649 2 6.319 2 7c0 5.225 3.34 9.67 8 11.317C14.66 16.67 18 12.225 18 7c0-.682-.057-1.35-.166-2.001A11.954 11.954 0 0110 1.944zM11 14a1 1 0 11-2 0 1 1 0 012 0zm0-7a1 1 0 10-2 0v3a1 1 0 102 0V7z" clipRule="evenodd" />
+              </svg>
+              <div>
+                <strong style={{ display: 'block', fontSize: '0.875rem', color: 'var(--color-ink-primary)' }}>
+                  Household privacy
+                </strong>
+                <span style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+                  Manage schedule sharing
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              className="card-action-btn"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.625rem',
+                padding: '0.75rem 1rem',
+                textAlign: 'left',
+              }}
+              onClick={(e) => {
+                lastModalTriggerRef.current = e.currentTarget
+                setSecurityModalOpen(true)
+              }}
+            >
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" style={{ color: 'var(--color-forest-700)' }}>
+                <path fillRule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clipRule="evenodd" />
+              </svg>
+              <div>
+                <strong style={{ display: 'block', fontSize: '0.875rem', color: 'var(--color-ink-primary)' }}>
+                  Account & security
+                </strong>
+                <span style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+                  Password and recovery codes
+                </span>
+              </div>
+            </button>
           </div>
         </section>
 
-        {/* 2. Permitted Household Directory */}
+        {/* E. Permitted Adult Household Directory */}
         <section className="dashboard-card" aria-labelledby="member-directory-heading">
           <div className="card-header-row">
-            <h2 id="member-directory-heading" className="card-heading">
-              Household members ({data.members.length})
-            </h2>
+            <div>
+              <h2 id="member-directory-heading" className="card-heading">
+                Household members ({data.members.length})
+              </h2>
+              <p className="section-description">
+                Active adult members with authenticated access to {data.household.name}.
+              </p>
+            </div>
           </div>
 
           <div className="members-list" role="list">
@@ -139,7 +419,7 @@ export function MemberDashboardPage({
                   <div>
                     <span className="member-name">{member.displayName}</span>
                     {member.isCurrentUser && (
-                      <span className="you-badge">You</span>
+                      <span className="you-badge" aria-label="Current user">You</span>
                     )}
                   </div>
                 </div>
@@ -156,12 +436,17 @@ export function MemberDashboardPage({
             ))}
           </div>
 
-          <div style={{ marginTop: '0.875rem', fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
-            Only display names and active household roles are shared in the member directory. Private email addresses remain strictly confidential.
-          </div>
+          <footer className="card-privacy-notice">
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path fillRule="evenodd" d="M10 1.944A11.954 11.954 0 012.166 5C2.056 5.649 2 6.319 2 7c0 5.225 3.34 9.67 8 11.317C14.66 16.67 18 12.225 18 7c0-.682-.057-1.35-.166-2.001A11.954 11.954 0 0110 1.944zM11 14a1 1 0 11-2 0 1 1 0 012 0zm0-7a1 1 0 10-2 0v3a1 1 0 102 0V7z" clipRule="evenodd" />
+            </svg>
+            <span>
+              Only display names and active household roles are shared in the member directory. Private email addresses remain strictly confidential.
+            </span>
+          </footer>
         </section>
 
-        {/* 3. Managed Child Profiles (Phase 1C.3) */}
+        {/* D. Authorized Managed Child Profiles (Phase 1C.3 Governance) */}
         <ManagedProfilesSection
           householdId={data.household.id}
           householdName={data.household.name}
@@ -174,12 +459,12 @@ export function MemberDashboardPage({
           isFixture={isFixture}
         />
 
-        {/* 4. Upcoming Domain Feature Areas (Secondary & Informational) */}
-        <section className="dashboard-card" aria-labelledby="member-features-heading">
-          <h2 id="member-features-heading" className="card-heading" style={{ marginBottom: '0.75rem' }}>
+        {/* G. Upcoming Domain Capabilities (Secondary & Informational) */}
+        <section className="dashboard-card upcoming-features-card" aria-labelledby="member-features-heading">
+          <h2 id="member-features-heading" className="card-heading" style={{ marginBottom: '0.5rem' }}>
             Upcoming capabilities
           </h2>
-          <p style={{ margin: '0 0 1rem 0', fontSize: '0.8125rem', color: 'var(--color-ink-secondary)' }}>
+          <p className="upcoming-subtext">
             Planning and environmental coordination tools connecting to your household:
           </p>
 
@@ -205,6 +490,36 @@ export function MemberDashboardPage({
           </div>
         </section>
       </div>
+
+      {/* Household Privacy Modal */}
+      <HouseholdPrivacyModal
+        isOpen={privacyModalOpen}
+        onClose={() => {
+          setPrivacyModalOpen(false)
+          lastModalTriggerRef.current?.focus()
+        }}
+        householdId={data.household.id}
+        householdName={data.household.name}
+        members={data.members.map((m) => ({
+          user_id: m.id,
+          display_name: m.displayName,
+          role: m.role,
+          is_current_user: m.isCurrentUser,
+        }))}
+      />
+
+      {/* Account Security Modal */}
+      <AccountSecurityModal
+        isOpen={securityModalOpen}
+        onClose={() => {
+          setSecurityModalOpen(false)
+          lastModalTriggerRef.current?.focus()
+        }}
+        onSignOutAllComplete={() => {
+          setSecurityModalOpen(false)
+          onNavigate('/login')
+        }}
+      />
     </HouseholdShell>
   )
 }
