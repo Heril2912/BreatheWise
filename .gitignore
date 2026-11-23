@@ -43,3 +43,7 @@ yarn-error.log*
 
 # macOS
 .DS_Store
+
+# Local AI models, caches, recordings and runtime data
+.local-ai/
+
