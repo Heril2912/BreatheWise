@@ -1,26 +1,36 @@
 /**
- * VoiceRecordingSection Component (Phase 4A.3)
+ * VoiceRecordingSection Component (Phase 4B.2)
  *
  * Implements:
  * - Start recording, Stop & Transcribe, Cancel buttons.
  * - Recording timer & visible pulsing status indicator.
  * - Audio format detection and compatibility checking.
  * - Transcribing spinner state.
- * - Displayed transcript result with disclaimer.
- * - Recoverable error states and "Record again" / "Try again" action.
- * - Discard / Clear transcript button.
+ * - Editable recognized text with immutable original text preservation.
+ * - "Confirm transcript", "Reset edits", "Record again", and "Discard" actions.
+ * - In-memory correction provenance (originalText vs draftText vs reviewedText).
+ * - "Transcript reviewed" local confirmation state (with clear "does not save activity" disclaimer).
+ * - Discard / Clear transcript actions.
  * - Request correlation & household isolation (cancels uploads on unmount or household change).
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { useAudioRecorder } from './useAudioRecorder'
-import { transcribeAudio, type TranscriptResult } from '../../../api/assistant'
+import { transcribeAudio } from '../../../api/assistant'
 import { ApiError } from '../../../api/client'
+import {
+  createReviewState,
+  updateDraftText,
+  resetDraftToOriginal,
+  confirmReview,
+  MAX_TRANSCRIPT_INPUT_CHARS,
+  type TranscriptReviewState,
+} from './transcriptReviewModel'
 import './VoiceRecordingSection.css'
 
 interface VoiceRecordingSectionProps {
   householdId: string
-  onTranscriptReceived?: (transcript: TranscriptResult) => void
+  onTranscriptReviewed?: (reviewedState: TranscriptReviewState) => void
   isAssistantBusy?: boolean
 }
 
@@ -32,17 +42,22 @@ function formatDuration(totalSeconds: number): string {
 
 export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
   householdId,
-  onTranscriptReceived,
+  onTranscriptReviewed,
   isAssistantBusy = false,
 }) => {
   const [isTranscribing, setIsTranscribing] = useState(false)
   const [transcriptionError, setTranscriptionError] = useState<string | null>(null)
-  const [currentTranscript, setCurrentTranscript] = useState<TranscriptResult | null>(null)
+  const [validationError, setValidationError] = useState<string | null>(null)
+  const [reviewState, setReviewState] = useState<TranscriptReviewState | null>(null)
+  const [isNoSpeech, setIsNoSpeech] = useState(false)
+  const [showOriginalDisclosure, setShowOriginalDisclosure] = useState(false)
 
   const activeUploadAbortCtrl = useRef<AbortController | null>(null)
   const currentHouseholdIdRef = useRef(householdId)
+  const currentGenerationIdRef = useRef<string>(crypto.randomUUID())
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
 
-  // Household change isolation: abort any active upload and clear transcript
+  // Household change isolation: abort active upload, clear review & transcript state
   useEffect(() => {
     if (currentHouseholdIdRef.current !== householdId) {
       if (activeUploadAbortCtrl.current) {
@@ -50,9 +65,13 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
         activeUploadAbortCtrl.current = null
       }
       currentHouseholdIdRef.current = householdId
-      setCurrentTranscript(null)
+      currentGenerationIdRef.current = crypto.randomUUID()
+      setReviewState(null)
+      setIsNoSpeech(false)
       setTranscriptionError(null)
+      setValidationError(null)
       setIsTranscribing(false)
+      setShowOriginalDisclosure(false)
     }
   }, [householdId])
 
@@ -68,7 +87,6 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
 
   const handleRecordingComplete = useCallback(
     async (blob: Blob, format: { extension: string }) => {
-      // Create new abort controller for this transcription request
       if (activeUploadAbortCtrl.current) {
         activeUploadAbortCtrl.current.abort()
       }
@@ -76,8 +94,11 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
       activeUploadAbortCtrl.current = abortCtrl
 
       const requestHouseholdId = currentHouseholdIdRef.current
+      const requestGenerationId = currentGenerationIdRef.current
       setIsTranscribing(true)
       setTranscriptionError(null)
+      setValidationError(null)
+      setIsNoSpeech(false)
 
       try {
         const filename = `recording.${format.extension || 'webm'}`
@@ -88,14 +109,27 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
           abortCtrl.signal
         )
 
-        // Ignore response if household changed or aborted
-        if (abortCtrl.signal.aborted || currentHouseholdIdRef.current !== requestHouseholdId) {
+        // Ignore response if household changed, unmounted, or aborted
+        if (
+          abortCtrl.signal.aborted ||
+          currentHouseholdIdRef.current !== requestHouseholdId ||
+          currentGenerationIdRef.current !== requestGenerationId
+        ) {
           return
         }
 
-        setCurrentTranscript(result)
-        if (onTranscriptReceived) {
-          onTranscriptReceived(result)
+        if (result.outcome === 'no_speech' || !result.text.trim()) {
+          setIsNoSpeech(true)
+          setReviewState(null)
+        } else {
+          setIsNoSpeech(false)
+          const newReview = createReviewState(
+            result.request_id,
+            result.text,
+            result.audio_duration_seconds,
+            requestGenerationId
+          )
+          setReviewState(newReview)
         }
       } catch (err: unknown) {
         if (abortCtrl.signal.aborted) {
@@ -139,7 +173,7 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
         setIsTranscribing(false)
       }
     },
-    [onTranscriptReceived]
+    []
   )
 
   const {
@@ -154,7 +188,13 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
   } = useAudioRecorder(undefined, handleRecordingComplete)
 
   const handleStart = async () => {
+    // New recording generation invalidates previous review and async responses
+    currentGenerationIdRef.current = crypto.randomUUID()
+    setReviewState(null)
+    setIsNoSpeech(false)
     setTranscriptionError(null)
+    setValidationError(null)
+    setShowOriginalDisclosure(false)
     clearRecorderError()
     await startRecording()
   }
@@ -168,18 +208,66 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
     setIsTranscribing(false)
   }
 
-  const handleDismissTranscript = () => {
-    setCurrentTranscript(null)
+  const handleDraftChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    if (!reviewState) return
+    setValidationError(null)
+    const updated = updateDraftText(reviewState, e.target.value)
+    setReviewState(updated)
   }
 
-  const isBusy = isAssistantBusy || isTranscribing || recorderState === 'recording' || recorderState === 'requesting_permission'
+  const handleResetEdits = () => {
+    if (!reviewState) return
+    setValidationError(null)
+    const reset = resetDraftToOriginal(reviewState)
+    setReviewState(reset)
+    if (textareaRef.current) {
+      textareaRef.current.focus()
+    }
+  }
+
+  const handleConfirmReview = () => {
+    if (!reviewState) return
+    const { state: confirmedState, error } = confirmReview(reviewState)
+    if (error) {
+      setValidationError(error)
+      return
+    }
+    setValidationError(null)
+    setReviewState(confirmedState)
+
+    if (onTranscriptReviewed) {
+      onTranscriptReviewed(confirmedState)
+    }
+  }
+
+  const handleDiscard = () => {
+    if (activeUploadAbortCtrl.current) {
+      activeUploadAbortCtrl.current.abort()
+      activeUploadAbortCtrl.current = null
+    }
+    currentGenerationIdRef.current = crypto.randomUUID()
+    setReviewState(null)
+    setIsNoSpeech(false)
+    setTranscriptionError(null)
+    setValidationError(null)
+    setShowOriginalDisclosure(false)
+  }
+
+  const isBusy =
+    isAssistantBusy ||
+    isTranscribing ||
+    recorderState === 'recording' ||
+    recorderState === 'requesting_permission'
 
   return (
     <div className="voice-recording-section" aria-label="Voice input">
       <div className="voice-section-header">
-        <h4 className="voice-title">Voice Recording (Preview)</h4>
+        <h4 className="voice-title">Voice Recording (Review & Correction)</h4>
         {supportedFormat && (
-          <span className="voice-format-badge" title={`Recording container: ${supportedFormat.mimeType || 'browser default'}`}>
+          <span
+            className="voice-format-badge"
+            title={`Recording container: ${supportedFormat.mimeType || 'browser default'}`}
+          >
             {supportedFormat.extension.toUpperCase()}
           </span>
         )}
@@ -197,7 +285,9 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
         <div className="voice-recording-active-panel">
           <div className="voice-recording-indicator">
             <span className="voice-pulse-dot" aria-hidden="true" />
-            <span className="voice-timer" aria-live="off">{formatDuration(elapsedSeconds)}</span>
+            <span className="voice-timer" aria-live="off">
+              {formatDuration(elapsedSeconds)}
+            </span>
             <span className="voice-status-text">Recording... (Max 2:00)</span>
           </div>
           <div className="voice-controls-row">
@@ -226,11 +316,7 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
         <div className="voice-status-banner">
           <span className="voice-spinner" aria-hidden="true" />
           <span>Requesting microphone permission...</span>
-          <button
-            type="button"
-            className="voice-btn-link"
-            onClick={handleCancel}
-          >
+          <button type="button" className="voice-btn-link" onClick={handleCancel}>
             Cancel
           </button>
         </div>
@@ -241,18 +327,14 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
         <div className="voice-status-banner" role="status">
           <span className="voice-spinner" aria-hidden="true" />
           <span>Normalizing audio and running local Whisper transcription...</span>
-          <button
-            type="button"
-            className="voice-btn-link"
-            onClick={handleCancel}
-          >
+          <button type="button" className="voice-btn-link" onClick={handleCancel}>
             Cancel
           </button>
         </div>
       )}
 
-      {/* Idle / Ready Controls */}
-      {recorderState === 'idle' && !isTranscribing && (
+      {/* Idle / Ready Controls (when no transcript review is active) */}
+      {recorderState === 'idle' && !isTranscribing && !reviewState && !isNoSpeech && (
         <div className="voice-idle-row">
           <button
             type="button"
@@ -261,16 +343,18 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
             disabled={!supportedFormat || isAssistantBusy}
             aria-label="Record voice note"
           >
-            <span className="voice-mic-icon" aria-hidden="true">🎙</span>
+            <span className="voice-mic-icon" aria-hidden="true">
+              🎙
+            </span>
             Record Voice Note
           </button>
           <span className="voice-idle-hint">
-            Records one English message. Speech will be transcribed locally.
+            Records one English message. Review and edit transcription before confirming.
           </span>
         </div>
       )}
 
-      {/* Error state */}
+      {/* Errors: Recording or Provider Failure */}
       {(recorderError || transcriptionError) && (
         <div className="voice-alert voice-alert-error" role="alert">
           <div className="voice-alert-content">
@@ -300,48 +384,208 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
         </div>
       )}
 
-      {/* Displayed Transcript Result (Phase 4A.3 Boundary) */}
-      {currentTranscript && (
-        <div className="voice-transcript-card" aria-label="Returned transcript">
+      {/* No Speech Detected Card */}
+      {isNoSpeech && !isTranscribing && recorderState === 'idle' && (
+        <div className="voice-transcript-card" aria-label="No speech detected">
           <div className="voice-transcript-header">
-            <span className="voice-transcript-label">Recognized Speech</span>
-            <div className="voice-transcript-meta">
-              <span>Duration: {currentTranscript.audio_duration_seconds.toFixed(1)}s</span>
-              <button
-                type="button"
-                className="voice-btn-link-subtle"
-                onClick={handleDismissTranscript}
-                aria-label="Dismiss transcript"
-              >
-                Clear
-              </button>
-            </div>
+            <span className="voice-transcript-label">No Speech Detected</span>
+            <button
+              type="button"
+              className="voice-btn-link-subtle"
+              onClick={handleDiscard}
+              aria-label="Dismiss message"
+            >
+              Dismiss
+            </button>
           </div>
-
-          {currentTranscript.outcome === 'no_speech' ? (
-            <div className="voice-no-speech-box">
-              <p className="voice-no-speech-text">
-                No audible speech was detected in the recording.
-              </p>
+          <div className="voice-no-speech-box">
+            <p className="voice-no-speech-text">
+              No audible speech was detected in your recording. Please check your microphone or speak louder.
+            </p>
+            <div className="voice-actions-row">
               <button
                 type="button"
-                className="voice-btn voice-btn-secondary voice-btn-sm"
+                className="voice-btn voice-btn-record voice-btn-sm"
                 onClick={handleStart}
                 disabled={isBusy}
               >
                 Record Again
               </button>
+              <button
+                type="button"
+                className="voice-btn voice-btn-secondary voice-btn-sm"
+                onClick={handleDiscard}
+              >
+                Discard
+              </button>
             </div>
-          ) : (
-            <div className="voice-transcript-body">
-              <blockquote className="voice-transcript-quote">
-                "{currentTranscript.text}"
-              </blockquote>
-              <p className="voice-transcript-disclaimer">
-                Note: Local Whisper transcription may contain recognition errors. Review text before acting on it. (Automatic interpretation is disabled in this phase.)
-              </p>
+          </div>
+        </div>
+      )}
+
+      {/* Transcript Review Card (Phase 4B.2) */}
+      {reviewState && !isTranscribing && (
+        <div className="voice-review-card" aria-label="Review transcript">
+          <div className="voice-review-header">
+            <div className="voice-review-title-group">
+              <span className="voice-review-label">Review Transcription</span>
+              {reviewState.isEdited && (
+                <span className="voice-edited-pill" title="Text has been edited from initial recognition">
+                  Edited
+                </span>
+              )}
+              {reviewState.isConfirmed && (
+                <span className="voice-confirmed-pill" role="status">
+                  ✓ Confirmed
+                </span>
+              )}
+            </div>
+            <span className="voice-duration-meta">
+              Duration: {reviewState.audioDurationSeconds.toFixed(1)}s
+            </span>
+          </div>
+
+          <p className="voice-review-instruction">
+            Review and correct any speech recognition mistakes below before confirming. Pay special attention to names, dates, times, quantities, and negation.
+          </p>
+
+          {/* Recognition Safeguard Warnings (Phase 4B.3) */}
+          {reviewState.warnings.length > 0 && (
+            <div className="voice-safeguard-warning" role="alert">
+              <span className="voice-safeguard-icon" aria-hidden="true">⚠️</span>
+              <div className="voice-safeguard-content">
+                <strong>Attention:</strong>
+                {reviewState.warnings.map((w) => (
+                  <span key={w.code} className="voice-safeguard-msg">
+                    {w.message}
+                  </span>
+                ))}
+              </div>
             </div>
           )}
+
+          {/* Validation Error Message */}
+          {validationError && (
+            <div className="voice-inline-error" role="alert">
+              {validationError}
+            </div>
+          )}
+
+          {/* Editable Textarea */}
+          <div className="voice-textarea-wrapper">
+            <label htmlFor="voice-transcript-editor" className="sr-only">
+              Editable transcript text
+            </label>
+            <textarea
+              id="voice-transcript-editor"
+              ref={textareaRef}
+              className={`voice-review-textarea ${reviewState.isConfirmed ? 'is-confirmed' : ''}`}
+              value={reviewState.draftText}
+              onChange={handleDraftChange}
+              maxLength={MAX_TRANSCRIPT_INPUT_CHARS}
+              rows={3}
+              placeholder="Edit recognized text here..."
+              disabled={isBusy}
+            />
+            <div className="voice-char-counter">
+              {reviewState.draftText.length} / {MAX_TRANSCRIPT_INPUT_CHARS}
+            </div>
+          </div>
+
+          {/* Compact Original Text Disclosure */}
+          {reviewState.isEdited && (
+            <div className="voice-original-disclosure">
+              <button
+                type="button"
+                className="voice-disclosure-toggle"
+                onClick={() => setShowOriginalDisclosure((prev) => !prev)}
+                aria-expanded={showOriginalDisclosure}
+              >
+                {showOriginalDisclosure ? 'Hide Original Recognition ▲' : 'Show Original Recognition ▼'}
+              </button>
+              {showOriginalDisclosure && (
+                <blockquote className="voice-original-quote">
+                  "{reviewState.originalText}"
+                </blockquote>
+              )}
+            </div>
+          )}
+
+          {/* Confirmed Notice & Disclaimer */}
+          {reviewState.isConfirmed ? (
+            <div className="voice-reviewed-confirmation-box" role="status">
+              <div className="voice-confirmed-icon">✓</div>
+              <div className="voice-confirmed-text-group">
+                <strong>Transcript Reviewed:</strong>
+                <span>
+                  "{reviewState.reviewedText}"
+                </span>
+                <span className="voice-non-approval-notice">
+                  Confirming this transcript does not save an activity or create proposals. (Assistant workflow submission will be enabled in Phase 4C.)
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="voice-review-disclaimer">
+              Confirming this transcript does not save an activity or trigger actions.
+            </div>
+          )}
+
+          {/* Review Actions */}
+          <div className="voice-review-actions-row">
+            {!reviewState.isConfirmed ? (
+              <button
+                type="button"
+                className="voice-btn voice-btn-confirm"
+                onClick={handleConfirmReview}
+                disabled={isBusy || !reviewState.draftText.trim()}
+              >
+                Confirm Transcript
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="voice-btn voice-btn-subtle"
+                onClick={() => {
+                  // Allow re-editing confirmed text
+                  if (textareaRef.current) {
+                    textareaRef.current.focus()
+                  }
+                }}
+              >
+                Edit Further
+              </button>
+            )}
+
+            {reviewState.isEdited && (
+              <button
+                type="button"
+                className="voice-btn voice-btn-secondary"
+                onClick={handleResetEdits}
+                disabled={isBusy}
+              >
+                Reset Edits
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="voice-btn voice-btn-secondary"
+              onClick={handleStart}
+              disabled={isBusy}
+            >
+              Record Again
+            </button>
+
+            <button
+              type="button"
+              className="voice-btn voice-btn-discard"
+              onClick={handleDiscard}
+              disabled={isBusy}
+            >
+              Discard
+            </button>
+          </div>
         </div>
       )}
     </div>
