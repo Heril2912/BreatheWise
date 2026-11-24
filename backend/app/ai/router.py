@@ -20,7 +20,7 @@ import uuid
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -34,6 +34,11 @@ from app.ai.exceptions import (
     SpeechProviderResponseError,
     SpeechProviderTimeoutError,
     SpeechProviderUnavailableError,
+    TTSProviderBusyError,
+    TTSProviderDisabledError,
+    TTSProviderResponseError,
+    TTSProviderTimeoutError,
+    TTSProviderUnavailableError,
     UnsupportedAudioFormatError,
 )
 from app.ai.models import (
@@ -67,6 +72,7 @@ from app.ai.schemas import (
     ProposalPreviewResult,
     ProposalRejectResponse,
     RejectProposalPayload,
+    SpeechSynthesisRequestPayload,
     SupportedOperationEnum,
     TranscriptResult,
     UpdateActivityPreview,
@@ -1021,3 +1027,115 @@ async def transcribe_audio(
             await file.close()
         except Exception:
             pass
+
+
+# ---------------------------------------------------------------------------
+# Speech Synthesis (TTS) Endpoint (Phase 5A.3)
+# ---------------------------------------------------------------------------
+
+_kokoro_adapter: KokoroAdapter | None = None
+
+
+def get_kokoro_adapter() -> KokoroAdapter:
+    global _kokoro_adapter
+    if _kokoro_adapter is None:
+        from app.ai.kokoro_adapter import KokoroAdapter
+
+        _kokoro_adapter = KokoroAdapter()
+    return _kokoro_adapter
+
+
+@router.post(
+    "/synthesize-speech",
+    responses={
+        200: {"content": {"audio/wav": {}}},
+        400: {"description": "Invalid input text, voice, or bounds."},
+        401: {"description": "Unauthorized session."},
+        403: {"description": "Forbidden or not a household member."},
+        502: {"description": "Bad gateway or corrupt audio from Kokoro provider."},
+        503: {"description": "Kokoro TTS service is disabled, unavailable, or busy."},
+        504: {"description": "Kokoro synthesis request timed out."},
+    },
+    status_code=status.HTTP_200_OK,
+)
+async def synthesize_speech(
+    household_id: uuid.UUID,
+    payload: SpeechSynthesisRequestPayload,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+    adapter: KokoroAdapter = Depends(get_kokoro_adapter),
+) -> Response:
+    """
+    Synthesize caller-supplied text into audio/wav using private Kokoro TTS service.
+
+    Guarantees:
+    - Authenticated session required.
+    - CSRF and origin validation required.
+    - Active household membership required.
+    - Bounded input text and validated parameters.
+    - Returns mono 16-bit PCM WAV at 24 kHz with Cache-Control: no-store.
+    - Safe metadata headers only: X-Request-Id, X-Audio-Duration, X-Sample-Rate.
+    - Does NOT mutate or persist activities, conversation turns, or proposals.
+    - Does NOT certify caller text as authoritative assistant response.
+    """
+    actor, _ = auth
+
+    # 1. Authorize active household membership
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    # 2. Correlate request
+    request_id = f"bw-tts-{uuid.uuid4().hex[:12]}"
+
+    try:
+        wav_bytes, duration_sec, sample_rate = await adapter.synthesize_text(
+            text=payload.text,
+            voice=payload.voice,
+            speed=payload.speed,
+            request_id=request_id,
+        )
+    except TTSProviderDisabledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except TTSProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except TTSProviderBusyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except TTSProviderTimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except TTSProviderResponseError as exc:
+        if exc.code == "INVALID_TTS_PARAMETERS":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"code": exc.code, "message": exc.message},
+            )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"code": exc.code, "message": exc.message},
+        )
+
+    headers = {
+        "Content-Type": "audio/wav",
+        "Cache-Control": "no-store, no-cache, must-revalidate, private",
+        "X-Request-Id": request_id,
+        "X-Audio-Duration": f"{duration_sec:.2f}",
+        "X-Sample-Rate": str(sample_rate),
+    }
+
+    return Response(
+        content=wav_bytes,
+        media_type="audio/wav",
+        headers=headers,
+    )
+

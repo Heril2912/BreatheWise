@@ -89,6 +89,20 @@ class Settings(BaseSettings):
     WHISPER_TEMP_DIR: str = ".local-ai/tmp/stt"
     WHISPER_CLEANUP_STALE_MINUTES: int = 60
 
+    # Kokoro Local Text-to-Speech Configuration (Phase 5A.3)
+    KOKORO_ENABLED: bool = True
+    KOKORO_BASE_URL: str = "http://127.0.0.1:7861"
+    KOKORO_SERVICE_TOKEN: str = ""
+    KOKORO_CONNECT_TIMEOUT_SECONDS: float = 3.0
+    KOKORO_INFERENCE_TIMEOUT_SECONDS: float = 30.0
+    KOKORO_TOTAL_TIMEOUT_SECONDS: float = 35.0
+    KOKORO_MAX_TEXT_LENGTH: int = 1000
+    KOKORO_DEFAULT_VOICE: str = "af_heart"
+    KOKORO_MAX_RESPONSE_BYTES: int = 5 * 1024 * 1024  # 5 MB max response
+    KOKORO_MAX_AUDIO_DURATION_SECONDS: float = 60.0
+    KOKORO_MAX_CONCURRENT_REQUESTS: int = 1
+    KOKORO_MAX_QUEUE_WAIT_SECONDS: float = 5.0
+
     @model_validator(mode="after")
     def check_production_safety(self) -> Settings:
         if self.APP_ENV == "production":

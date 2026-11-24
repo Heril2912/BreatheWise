@@ -816,5 +816,42 @@ class TranscriptResult(BaseModel):
     )
 
 
+# ---------------------------------------------------------------------------
+# Text-to-Speech (Kokoro) Contracts (Phase 5A.3)
+# ---------------------------------------------------------------------------
+
+
+class SpeechSynthesisRequestPayload(BaseModel):
+    """
+    Contract for caller-supplied text synthesis requests.
+    Synthesizes caller-supplied text. Does not certify text as a factual assistant response.
+    Does not write to database or approve domain mutations.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=1, max_length=1000, description="Bounded text for synthesis")
+    voice: str | None = Field(default=None, description="Optional allowlisted voice name")
+    speed: float = Field(default=1.0, ge=0.8, le=1.2, description="Speech speed rate between 0.8 and 1.2")
+
+    @field_validator("text")
+    @classmethod
+    def validate_text_not_empty(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("Synthesis text cannot be empty or whitespace.")
+        return s
+
+    @field_validator("voice")
+    @classmethod
+    def validate_voice(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip().lower()
+        if s != "af_heart":
+            raise ValueError(f"Voice '{v}' is not supported. Supported voice: 'af_heart'")
+        return s
+
+
+
 
 

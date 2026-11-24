@@ -153,3 +153,53 @@ class SpeechProviderResponseError(SpeechToTextError):
     def __init__(self, message: str = "Speech transcription provider returned an invalid response.", code: str = "SPEECH_PROVIDER_ERROR"):
         super().__init__(message, code=code)
 
+
+# ---------------------------------------------------------------------------
+# Text-to-Speech (Kokoro) Exceptions (Phase 5A.3)
+# ---------------------------------------------------------------------------
+
+
+class TextToSpeechError(Exception):
+    """Base exception for text-to-speech synthesis operations."""
+
+    def __init__(self, message: str, code: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class TTSProviderDisabledError(TextToSpeechError):
+    """Raised when Kokoro TTS is administratively disabled."""
+
+    def __init__(self, message: str = "Text-to-speech synthesis is disabled."):
+        super().__init__(message, code="TTS_DISABLED")
+
+
+class TTSProviderUnavailableError(TextToSpeechError):
+    """Raised when local Kokoro server cannot be reached or is not ready."""
+
+    def __init__(self, message: str = "Local text-to-speech service is unavailable."):
+        super().__init__(message, code="TTS_PROVIDER_UNAVAILABLE")
+
+
+class TTSProviderTimeoutError(TextToSpeechError):
+    """Raised when Kokoro request times out."""
+
+    def __init__(self, message: str = "Text-to-speech synthesis request timed out."):
+        super().__init__(message, code="TTS_PROVIDER_TIMEOUT")
+
+
+class TTSProviderBusyError(TextToSpeechError):
+    """Raised when backend concurrency or Kokoro capacity is exhausted."""
+
+    def __init__(self, message: str = "Text-to-speech service is currently busy. Please retry shortly."):
+        super().__init__(message, code="TTS_PROVIDER_BUSY")
+
+
+class TTSProviderResponseError(TextToSpeechError):
+    """Raised when Kokoro returns a non-200, invalid, or corrupt audio response."""
+
+    def __init__(self, message: str = "Text-to-speech provider returned an invalid response.", code: str = "TTS_PROVIDER_ERROR"):
+        super().__init__(message, code=code)
+
+
