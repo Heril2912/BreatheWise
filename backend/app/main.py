@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.core.database import engine
 from app.modules.households.router import router as household_router
 from app.modules.identity.router import router as auth_router
+from app.modules.planner.router import router as planner_router
 
 app = FastAPI(title="BreatheWise API")
 
@@ -21,6 +22,7 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(household_router)
+app.include_router(planner_router)
 
 
 @app.get("/health")

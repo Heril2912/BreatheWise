@@ -21,7 +21,8 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 import app.modules.households.models
-import app.modules.identity.models  # noqa: F401
+import app.modules.identity.models
+import app.modules.planner.models  # noqa: F401
 from app.core.database import Base
 
 target_metadata = Base.metadata
