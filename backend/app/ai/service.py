@@ -59,6 +59,16 @@ from app.core.config import Settings, settings
 logger = logging.getLogger(__name__)
 
 
+def _is_time_only(val: Any) -> bool:
+    if not val or val == "none":
+        return False
+    s = str(val).strip()
+    if ":" in s and "T" not in s and " " not in s:
+        parts = s.split(":")
+        return len(parts) in (2, 3)
+    return False
+
+
 class InterpretationService:
     """
     Internal service executing structured interpretation.
@@ -257,33 +267,48 @@ class InterpretationService:
                     op_type = raw_op.get("operation")
                     if op_type == "create_activity":
                         # In Phase 3A.1, target_activity_id MUST NOT be passed or accepted in create
-                        # Explicitly reject placeholder IDs like 'none' or uuid strings in create
+                        # Reject placeholder/hallucinated IDs or clear placeholder string values
                         t_id = raw_op.get("target_activity_id")
-                        if t_id is not None and str(t_id).strip().lower() not in ("", "none", "null"):
-                            return None, "Operation 'create_activity' cannot include a 'target_activity_id'."
+                        if t_id is not None:
+                            s_tid = str(t_id).strip().lower()
+                            # Recognized placeholder values emitted by LLMs for "no ID" in JSON schemas:
+                            known_placeholders = {
+                                "",
+                                "none",
+                                "null",
+                                "nil",
+                                "new",
+                                "undefined",
+                                "n/a",
+                                "00000000-0000-0000-0000-000000000000",
+                                "new_activity",
+                                "new-activity",
+                            }
+                            if s_tid not in known_placeholders:
+                                return None, "Operation 'create_activity' cannot include a 'target_activity_id'."
 
                         title = raw_op.get("title")
                         # Do not supply misleading defaults like 'Activity' or 'Unscheduled'.
                         # If title is missing or empty, RawProposedCreateActivity validation will reject it.
 
-                        # Handle HH:MM scheduled_start vs full ISO date
+                        # Handle time-only (HH:MM or HH:MM:SS) vs full ISO datetime for scheduled_start/end
                         s_start = raw_op.get("scheduled_start")
                         s_date = raw_op.get("scheduled_date")
-                        if s_start and len(str(s_start)) == 5 and ":" in str(s_start):
-                            raw_time = raw_op.get("raw_time_expression") or s_start
+                        raw_time = raw_op.get("raw_time_expression")
+
+                        if _is_time_only(s_start):
+                            raw_time = raw_time or str(s_start)
                             s_start = None
-                        else:
-                            raw_time = raw_op.get("raw_time_expression")
+
+                        raw_end = raw_op.get("scheduled_end")
+                        if _is_time_only(raw_end):
+                            raw_end = None
 
                         # Reconcile schedule mutual exclusivity in create:
                         sched_type = raw_op.get("schedule_type")
                         cleaned_date = s_date if s_date and s_date != "none" else None
                         cleaned_start = s_start if s_start and s_start != "none" else None
-                        raw_end = raw_op.get("scheduled_end")
-                        if raw_end and len(str(raw_end)) == 5 and ":" in str(raw_end):
-                            cleaned_end = None
-                        else:
-                            cleaned_end = raw_end if raw_end != "none" else None
+                        cleaned_end = raw_end if raw_end and raw_end != "none" else None
 
                         if cleaned_start is not None:
                             sched_type = "exact_time"
@@ -317,13 +342,17 @@ class InterpretationService:
                         raw_time = raw_op.get("raw_time_expression")
                         s_start = raw_op.get("scheduled_start")
                         s_date = raw_op.get("scheduled_date")
+                        if _is_time_only(s_start):
+                            raw_time = raw_time or str(s_start)
+                            s_start = None
+
+                        raw_end = raw_op.get("scheduled_end")
+                        if _is_time_only(raw_end):
+                            raw_end = None
+
                         cleaned_date = s_date if s_date and s_date != "none" else None
                         cleaned_start = s_start if s_start and s_start != "none" else None
-                        raw_end = raw_op.get("scheduled_end")
-                        if raw_end and len(str(raw_end)) == 5 and ":" in str(raw_end):
-                            cleaned_end = None
-                        else:
-                            cleaned_end = raw_end if raw_end != "none" else None
+                        cleaned_end = raw_end if raw_end and raw_end != "none" else None
 
                         sched_type = raw_op.get("schedule_type")
                         if cleaned_start is not None:

@@ -23,15 +23,30 @@ import {
   updateDraftText,
   resetDraftToOriginal,
   confirmReview,
+  markAsSubmitted,
   MAX_TRANSCRIPT_INPUT_CHARS,
   type TranscriptReviewState,
+  type ReviewDestination,
 } from './transcriptReviewModel'
 import './VoiceRecordingSection.css'
+
+export interface PendingClarificationTarget {
+  workflowId: string
+  clarificationId: string
+  revision: number
+  question: string
+}
 
 interface VoiceRecordingSectionProps {
   householdId: string
   onTranscriptReviewed?: (reviewedState: TranscriptReviewState) => void
+  onSubmitToAssistant?: (reviewedText: string) => Promise<boolean>
+  onSubmitAnswer?: (
+    reviewedText: string,
+    target: { workflowId: string; clarificationId: string; revision: number }
+  ) => Promise<boolean>
   isAssistantBusy?: boolean
+  pendingClarification?: PendingClarificationTarget | null
 }
 
 function formatDuration(totalSeconds: number): string {
@@ -43,9 +58,13 @@ function formatDuration(totalSeconds: number): string {
 export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
   householdId,
   onTranscriptReviewed,
+  onSubmitToAssistant,
+  onSubmitAnswer,
   isAssistantBusy = false,
+  pendingClarification = null,
 }) => {
   const [isTranscribing, setIsTranscribing] = useState(false)
+  const [isSubmittingToAssistant, setIsSubmittingToAssistant] = useState(false)
   const [transcriptionError, setTranscriptionError] = useState<string | null>(null)
   const [validationError, setValidationError] = useState<string | null>(null)
   const [reviewState, setReviewState] = useState<TranscriptReviewState | null>(null)
@@ -56,6 +75,34 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
   const currentHouseholdIdRef = useRef(householdId)
   const currentGenerationIdRef = useRef<string>(crypto.randomUUID())
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+
+  // Determine current active target
+  const currentDestination: ReviewDestination = pendingClarification
+    ? {
+        type: 'clarification',
+        workflowId: pendingClarification.workflowId,
+        clarificationId: pendingClarification.clarificationId,
+        expectedRevision: pendingClarification.revision,
+        question: pendingClarification.question,
+      }
+    : { type: 'new_request' }
+
+  // Check if review confirmation destination matches current active target
+  const isDestinationStale =
+    Boolean(reviewState?.isConfirmed) &&
+    (() => {
+      if (!reviewState?.destination) return true
+      if (reviewState.destination.type !== currentDestination.type) return true
+      if (reviewState.destination.type === 'clarification') {
+        const dest = reviewState.destination
+        return (
+          dest.workflowId !== pendingClarification?.workflowId ||
+          dest.clarificationId !== pendingClarification?.clarificationId ||
+          dest.expectedRevision !== pendingClarification?.revision
+        )
+      }
+      return false
+    })()
 
   // Household change isolation: abort active upload, clear review & transcript state
   useEffect(() => {
@@ -71,6 +118,7 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
       setTranscriptionError(null)
       setValidationError(null)
       setIsTranscribing(false)
+      setIsSubmittingToAssistant(false)
       setShowOriginalDisclosure(false)
     }
   }, [householdId])
@@ -227,7 +275,7 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
 
   const handleConfirmReview = () => {
     if (!reviewState) return
-    const { state: confirmedState, error } = confirmReview(reviewState)
+    const { state: confirmedState, error } = confirmReview(reviewState, currentDestination)
     if (error) {
       setValidationError(error)
       return
@@ -237,6 +285,52 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
 
     if (onTranscriptReviewed) {
       onTranscriptReviewed(confirmedState)
+    }
+  }
+
+  const handleSendToAssistant = async () => {
+    if (!reviewState || !reviewState.isConfirmed || !reviewState.reviewedText) {
+      return
+    }
+
+    if (isDestinationStale) {
+      setValidationError(
+        'The pending assistant question or context changed since you confirmed this transcript. Please re-confirm your transcript before sending.'
+      )
+      return
+    }
+
+    const textToSend = reviewState.reviewedText
+    setIsSubmittingToAssistant(true)
+    setValidationError(null)
+
+    try {
+      let success = false
+      if (reviewState.destination?.type === 'clarification') {
+        if (!onSubmitAnswer) {
+          setValidationError('No answer submission handler is available.')
+          return
+        }
+        success = await onSubmitAnswer(textToSend, {
+          workflowId: reviewState.destination.workflowId,
+          clarificationId: reviewState.destination.clarificationId,
+          revision: reviewState.destination.expectedRevision,
+        })
+      } else {
+        if (!onSubmitToAssistant) {
+          setValidationError('No assistant submission handler is available.')
+          return
+        }
+        success = await onSubmitToAssistant(textToSend)
+      }
+
+      if (success) {
+        setReviewState((prev) => (prev ? markAsSubmitted(prev) : null))
+      }
+    } catch (err: unknown) {
+      setValidationError(err instanceof Error ? err.message : 'Failed to submit speech to assistant.')
+    } finally {
+      setIsSubmittingToAssistant(false)
     }
   }
 
@@ -256,6 +350,7 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
   const isBusy =
     isAssistantBusy ||
     isTranscribing ||
+    isSubmittingToAssistant ||
     recorderState === 'recording' ||
     recorderState === 'requesting_permission'
 
@@ -445,6 +540,14 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
             </span>
           </div>
 
+          {/* Pending Clarification Context Notice */}
+          {pendingClarification && (
+            <div className="voice-clarification-target-banner" role="region" aria-label="Answering Clarification">
+              <span className="voice-clarification-target-badge">Answering Clarification</span>
+              <span className="voice-clarification-target-question">&ldquo;{pendingClarification.question}&rdquo;</span>
+            </div>
+          )}
+
           <p className="voice-review-instruction">
             Review and correct any speech recognition mistakes below before confirming. Pay special attention to names, dates, times, quantities, and negation.
           </p>
@@ -516,18 +619,35 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
             <div className="voice-reviewed-confirmation-box" role="status">
               <div className="voice-confirmed-icon">✓</div>
               <div className="voice-confirmed-text-group">
-                <strong>Transcript Reviewed:</strong>
-                <span>
-                  "{reviewState.reviewedText}"
-                </span>
+                <div className="voice-confirmed-headline">
+                  <strong>Transcript Confirmed:</strong>
+                  {reviewState.destination?.type === 'clarification' ? (
+                    <span className="voice-dest-badge voice-dest-clarification">Clarification Answer</span>
+                  ) : (
+                    <span className="voice-dest-badge voice-dest-request">New Request</span>
+                  )}
+                  {reviewState.isSubmitted && (
+                    <span className="voice-sent-badge">
+                      {reviewState.destination?.type === 'clarification' ? 'Answer Submitted' : 'Sent to Assistant'}
+                    </span>
+                  )}
+                </div>
+                <span>&ldquo;{reviewState.reviewedText}&rdquo;</span>
                 <span className="voice-non-approval-notice">
-                  Confirming this transcript does not save an activity or create proposals. (Assistant workflow submission will be enabled in Phase 4C.)
+                  Reviewing speech confirms your wording only. Any proposed activity changes will appear above for your explicit review and save.
                 </span>
               </div>
             </div>
           ) : (
             <div className="voice-review-disclaimer">
               Confirming this transcript does not save an activity or trigger actions.
+            </div>
+          )}
+
+          {/* Stale destination / question changed warning */}
+          {reviewState.isConfirmed && isDestinationStale && (
+            <div className="voice-alert voice-alert-warning" role="alert">
+              The pending question or assistant state has changed since this transcript was confirmed. Please re-confirm your transcript to direct it to the updated question or request.
             </div>
           )}
 
@@ -543,18 +663,50 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
                 Confirm Transcript
               </button>
             ) : (
-              <button
-                type="button"
-                className="voice-btn voice-btn-subtle"
-                onClick={() => {
-                  // Allow re-editing confirmed text
-                  if (textareaRef.current) {
-                    textareaRef.current.focus()
+              <>
+                <button
+                  type="button"
+                  className="voice-btn voice-btn-send"
+                  onClick={handleSendToAssistant}
+                  disabled={
+                    isBusy ||
+                    reviewState.isSubmitted ||
+                    isDestinationStale ||
+                    (reviewState.destination?.type === 'clarification' ? !onSubmitAnswer : !onSubmitToAssistant)
                   }
-                }}
-              >
-                Edit Further
-              </button>
+                  aria-label={
+                    reviewState.destination?.type === 'clarification'
+                      ? 'Send answer to clarification'
+                      : 'Send confirmed speech to assistant'
+                  }
+                >
+                  {isSubmittingToAssistant ? (
+                    <>
+                      <span className="voice-spinner" aria-hidden="true" />
+                      {reviewState.destination?.type === 'clarification' ? 'Submitting Answer...' : 'Interpreting...'}
+                    </>
+                  ) : reviewState.isSubmitted ? (
+                    reviewState.destination?.type === 'clarification' ? 'Answer Submitted ✓' : 'Sent to Assistant ✓'
+                  ) : reviewState.destination?.type === 'clarification' ? (
+                    'Send Answer'
+                  ) : (
+                    'Send to Assistant'
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  className="voice-btn voice-btn-subtle"
+                  onClick={() => {
+                    if (textareaRef.current) {
+                      textareaRef.current.focus()
+                    }
+                  }}
+                  disabled={isBusy}
+                >
+                  Edit Further
+                </button>
+              </>
             )}
 
             {reviewState.isEdited && (

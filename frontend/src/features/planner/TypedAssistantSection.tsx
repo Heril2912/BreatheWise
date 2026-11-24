@@ -80,6 +80,7 @@ export function TypedAssistantSection({
 
   // Activities inspection drawer & archive mode (Phase 3D.2)
   const [showActivities, setShowActivities] = useState(false)
+  const [showTestingDetails, setShowTestingDetails] = useState(false)
   const [activitiesList, setActivitiesList] = useState<SavedActivity[]>([])
   const [isLoadingActivities, setIsLoadingActivities] = useState(false)
   const [activityViewMode, setActivityViewMode] = useState<'active' | 'archive'>('active')
@@ -211,11 +212,10 @@ export function TypedAssistantSection({
     }
   }
 
-  // Submit typed natural-language request
-  const handleSubmitPrompt = async (e: FormEvent) => {
-    e.preventDefault()
-    const trimmed = inputText.trim()
-    if (!trimmed || isLoading) return
+  // Core natural-language request interpreter (shared between typed input and reviewed speech)
+  const submitAssistantText = async (textToInterpret: string): Promise<boolean> => {
+    const trimmed = textToInterpret.trim()
+    if (!trimmed || isLoading) return false
 
     setGeneralError(null)
     setSaveUnknownState(false)
@@ -239,12 +239,13 @@ export function TypedAssistantSection({
         setLastCommittedResult(null)
         setLastRejectedResult(null)
       }
+      return true
     } catch (err: unknown) {
       if (activeHouseholdIdRef.current === householdId) {
         if (err instanceof ApiError) {
-          if (err.isAborted) return
+          if (err.isAborted) return false
           if (err.isTimeout) {
-            setGeneralError('Request timed out. LM Studio took too long to reply. Your typed input is preserved.')
+            setGeneralError('Request timed out. LM Studio took too long to reply. Your input is preserved.')
           } else {
             setGeneralError(err.message || 'Assistant request failed.')
           }
@@ -252,6 +253,7 @@ export function TypedAssistantSection({
           setGeneralError('An unexpected error occurred.')
         }
       }
+      return false
     } finally {
       if (activeHouseholdIdRef.current === householdId) {
         setIsLoading(false)
@@ -260,12 +262,36 @@ export function TypedAssistantSection({
     }
   }
 
-  // Answer clarification question
-  const handleReplyClarification = async (e: FormEvent) => {
+  // Submit typed natural-language request
+  const handleSubmitPrompt = async (e: FormEvent) => {
     e.preventDefault()
-    if (!activeResponse || activeResponse.result_kind !== 'clarify') return
-    const trimmed = clarificationReply.trim()
+    const trimmed = inputText.trim()
     if (!trimmed || isLoading) return
+    await submitAssistantText(trimmed)
+  }
+
+  // Submit confirmed speech transcript
+  const handleSpeechSubmit = async (reviewedText: string): Promise<boolean> => {
+    return await submitAssistantText(reviewedText)
+  }
+
+  // Submit speech transcript as clarification reply
+  const handleSpeechAnswerClarification = async (
+    replyText: string,
+    target: { workflowId: string; clarificationId: string; revision: number }
+  ): Promise<boolean> => {
+    return await submitClarificationReply(replyText, target)
+  }
+
+  // Answer clarification question (shared by typed form and voice)
+  const submitClarificationReply = async (
+    replyText: string,
+    target?: { workflowId: string; clarificationId: string; revision: number }
+  ): Promise<boolean> => {
+    if (!activeResponse || activeResponse.result_kind !== 'clarify') return false
+    const workflowId = target ? target.workflowId : activeResponse.workflow_id
+    const clarificationId = target ? target.clarificationId : activeResponse.clarification_id
+    const revision = target ? target.revision : activeResponse.workflow_revision
 
     setGeneralError(null)
     setIsLoading(true)
@@ -280,10 +306,10 @@ export function TypedAssistantSection({
       const res = await replyToClarification(
         householdId,
         {
-          workflow_id: activeResponse.workflow_id,
-          expected_revision: activeResponse.workflow_revision,
-          clarification_id: activeResponse.clarification_id,
-          reply_text: trimmed,
+          workflow_id: workflowId,
+          expected_revision: revision,
+          clarification_id: clarificationId,
+          reply_text: replyText,
         },
         ctrl.signal
       )
@@ -291,18 +317,46 @@ export function TypedAssistantSection({
         setActiveResponse(res)
         setClarificationReply('')
       }
+      return true
     } catch (err: unknown) {
       if (activeHouseholdIdRef.current === householdId) {
-        if (err instanceof ApiError && !err.isAborted) {
-          setGeneralError(err.message || 'Failed to submit clarification.')
+        if (err instanceof ApiError) {
+          if (err.isAborted) return false
+          if (err.isTimeout) {
+            setGeneralError('Clarification submission timed out. Please try again.')
+          } else if (err.status === 409) {
+            setGeneralError(
+              typeof err.detail === 'string'
+                ? err.detail
+                : 'Clarification revision mismatch or concurrency conflict. The workflow state may have updated.'
+            )
+          } else if (err.status === 404 || err.status === 410) {
+            setGeneralError(
+              'The clarification workflow is no longer active or has expired. Please submit a new request.'
+            )
+          } else {
+            setGeneralError(err.message || 'Failed to submit clarification.')
+          }
+        } else {
+          setGeneralError('An unexpected error occurred while replying to clarification.')
         }
       }
+      return false
     } finally {
       if (activeHouseholdIdRef.current === householdId) {
         setIsLoading(false)
         activeAbortCtrl.current = null
       }
     }
+  }
+
+  // Answer clarification question (typed form handler)
+  const handleReplyClarification = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!activeResponse || activeResponse.result_kind !== 'clarify') return
+    const trimmed = clarificationReply.trim()
+    if (!trimmed || isLoading) return
+    await submitClarificationReply(trimmed)
   }
 
   // Explicit proposal Save/Apply
@@ -445,13 +499,21 @@ export function TypedAssistantSection({
       <div className="assistant-header">
         <div>
           <h2 id="assistant-heading" className="assistant-title">
-            Typed Assistant (Phase 2C)
+            Assistant & Voice Studio (Iteration 2)
           </h2>
           <p className="assistant-subtitle">
-            Natural-language activity creation and updates in {householdName} ({householdTimezone}).
+            Natural-language activity creation, updates, and speech recognition in {householdName} ({householdTimezone}).
           </p>
         </div>
         <div className="assistant-actions-top">
+          <button
+            type="button"
+            className="assistant-btn-secondary"
+            onClick={() => setShowTestingDetails((prev) => !prev)}
+            title="Toggle testing metadata and workflow IDs"
+          >
+            {showTestingDetails ? 'Hide Testing IDs' : 'Show Testing IDs'}
+          </button>
           <button
             type="button"
             className="assistant-btn-secondary"
@@ -491,16 +553,81 @@ export function TypedAssistantSection({
         </div>
       </div>
 
-      {/* Active Conversation Focus Pill */}
-      {conversationState?.current_focus && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--color-warm-muted)', padding: '0.4rem 0.75rem', borderRadius: 4, fontSize: '0.8125rem', border: '1px solid var(--color-warm-border)' }}>
-          <span style={{ fontWeight: 600, color: 'var(--color-accent-teal)' }}>Active Focus:</span>
-          <span>&quot;{conversationState.current_focus.title}&quot;</span>
-          <span style={{ color: 'var(--color-warm-subtle)', fontSize: '0.75rem' }}>
-            ({conversationState.current_focus.focus_source})
-          </span>
+      {/* Testing Diagnostic Disclosure (Phase 4C.3) */}
+      {showTestingDetails && (
+        <div
+          className="assistant-testing-disclosure"
+          style={{
+            background: 'var(--color-warm-surface)',
+            border: '1px dashed var(--color-warm-border)',
+            borderRadius: 6,
+            padding: '0.6rem 0.85rem',
+            fontSize: '0.75rem',
+            color: 'var(--color-ink-muted)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.35rem',
+          }}
+          aria-label="Testing Diagnostics"
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, color: 'var(--color-ink-primary)' }}>
+            <span>Testing Diagnostics & IDs</span>
+            <span>Household: <code>{householdId}</code></span>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem' }}>
+            <span>Conversation ID: <code>{conversationState?.conversation_id || 'none'}</code></span>
+            <span>Focus Activity ID: <code>{conversationState?.current_focus?.activity_id || 'none'}</code></span>
+            <span>
+              Active Workflow ID:{' '}
+              <code>
+                {activeResponse && 'workflow_id' in activeResponse && typeof activeResponse.workflow_id === 'string'
+                  ? activeResponse.workflow_id
+                  : 'none'}
+              </code>
+            </span>
+            {activeResponse && 'workflow_revision' in activeResponse && (
+              <span>Revision: <code>{activeResponse.workflow_revision}</code></span>
+            )}
+            {activeResponse && 'proposal_id' in activeResponse && (
+              <span>Proposal ID: <code>{activeResponse.proposal_id}</code></span>
+            )}
+            {activeResponse && 'clarification_id' in activeResponse && (
+              <span>Clarification ID: <code>{activeResponse.clarification_id}</code></span>
+            )}
+          </div>
         </div>
       )}
+
+      {/* Workflow Stage Map Banner (Phase 4C.3 Testing Guide) */}
+      <div
+        className="assistant-journey-guide"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.5rem',
+          fontSize: '0.75rem',
+          color: 'var(--color-ink-muted)',
+          background: 'var(--color-warm-muted)',
+          padding: '0.4rem 0.75rem',
+          borderRadius: 4,
+          border: '1px solid var(--color-warm-border)',
+          overflowX: 'auto',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        <span style={{ fontWeight: 600, color: 'var(--color-ink-primary)' }}>Testing Stages:</span>
+        <span>1. Speak or Type</span>
+        <span>&rarr;</span>
+        <span>2. Review Transcript (Confirm)</span>
+        <span>&rarr;</span>
+        <span>3. Send Request / Send Answer</span>
+        <span>&rarr;</span>
+        <span>4. Review Proposal</span>
+        <span>&rarr;</span>
+        <span>5. Save Proposal</span>
+        <span>&rarr;</span>
+        <span>6. Inspect Persistence</span>
+      </div>
 
       {/* Manual Fallback Structured Form */}
       {showManualCreate && (
@@ -563,10 +690,22 @@ export function TypedAssistantSection({
         </div>
       )}
 
-      {/* Voice Recording Interface (Phase 4A.3) */}
+      {/* Voice Recording Interface (Phase 4A.3, 4B.2, 4C.1, 4C.2) */}
       <VoiceRecordingSection
         householdId={householdId}
+        onSubmitToAssistant={handleSpeechSubmit}
+        onSubmitAnswer={handleSpeechAnswerClarification}
         isAssistantBusy={isLoading || isApplying || isRejecting}
+        pendingClarification={
+          activeResponse && activeResponse.result_kind === 'clarify'
+            ? {
+                workflowId: activeResponse.workflow_id,
+                clarificationId: activeResponse.clarification_id,
+                revision: activeResponse.workflow_revision,
+                question: activeResponse.question,
+              }
+            : null
+        }
       />
 
       {/* Prompt Form */}

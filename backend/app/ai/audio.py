@@ -228,21 +228,49 @@ async def probe_audio(
 
     # Duration check from format or stream
     raw_duration = fmt.get("duration") or first_audio.get("duration")
-    if raw_duration is None:
-        raise AudioCorruptError("Could not determine audio duration.")
+    duration_seconds: float | None = None
 
-    try:
-        duration_seconds = float(raw_duration)
-    except ValueError, TypeError:
-        raise AudioCorruptError("Invalid duration reported for audio stream.")
+    if raw_duration is not None and str(raw_duration).strip().upper() != "N/A":
+        try:
+            duration_seconds = float(raw_duration)
+        except (ValueError, TypeError):
+            duration_seconds = None
 
-    if duration_seconds <= 0.0:
-        raise AudioCorruptError("Audio duration must be greater than 0 seconds.")
+    # Browser MediaRecorder WebM/Opus streaming chunks frequently omit duration in container headers.
+    # Fall back to decoding/packet duration via ffprobe if duration is missing or N/A.
+    if duration_seconds is None or duration_seconds <= 0.0:
+        logger.info("Header duration missing ('%s'); measuring packet duration for %s", raw_duration, file_path)
+        packet_probe_cmd = [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(file_path),
+        ]
+        try:
+            p_proc = await asyncio.create_subprocess_exec(
+                *packet_probe_cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            p_stdout, _ = await asyncio.wait_for(
+                p_proc.communicate(), timeout=timeout_seconds
+            )
+            p_text = p_stdout.decode("utf-8", "replace").strip()
+            if p_text and p_text.upper() != "N/A":
+                duration_seconds = float(p_text)
+        except Exception as p_exc:
+            logger.debug("Packet duration probe failed: %s", p_exc)
 
-    if duration_seconds > settings.WHISPER_MAX_AUDIO_DURATION_SECONDS:
-        raise AudioDurationExceededError(
-            f"Audio duration of {duration_seconds:.1f}s exceeds maximum allowed duration of {settings.WHISPER_MAX_AUDIO_DURATION_SECONDS:.1f}s."
-        )
+    # If still undetermined, convert audio first or allow normalization to verify playable frames
+    # but check if duration can be verified after 16k normalization
+    if duration_seconds is None or duration_seconds <= 0.0:
+        # We will allow probe_audio to return 0.0 if raw duration was N/A,
+        # but let convert_to_wav16k measure exact WAV duration.
+        duration_seconds = 0.0
 
     # Validate container matches declared type if declared
     if declared_content_type:
@@ -280,11 +308,12 @@ async def convert_to_wav16k(
     input_path: Path,
     output_path: Path,
     timeout_seconds: float,
-) -> None:
+) -> float:
     """
     Normalizes audio into 16 kHz mono 16-bit PCM WAV using ffmpeg.
     Uses safe argument array without shell execution.
     Handles timeouts and process reaping.
+    Returns exact duration in seconds from the normalized WAV.
     """
     cmd = [
         "ffmpeg",
@@ -334,3 +363,26 @@ async def convert_to_wav16k(
         raise AudioCorruptError(
             "Converted audio WAV file was not generated or is empty."
         )
+
+    # Compute exact duration from 16kHz mono 16-bit PCM WAV
+    # 16000 samples/sec * 1 channel * 2 bytes/sample = 32,000 bytes/sec of PCM audio
+    import wave
+
+    try:
+        with wave.open(str(output_path), "rb") as wf:
+            frames = wf.getnframes()
+            rate = wf.getframerate()
+            wav_duration = frames / float(rate) if rate > 0 else 0.0
+    except Exception as exc:
+        logger.warning("Error reading converted WAV header: %s", exc)
+        raise AudioCorruptError("Generated WAV file header is invalid.") from exc
+
+    if wav_duration <= 0.0:
+        raise AudioCorruptError("Audio duration must be greater than 0 seconds.")
+
+    if wav_duration > settings.WHISPER_MAX_AUDIO_DURATION_SECONDS:
+        raise AudioDurationExceededError(
+            f"Audio duration of {wav_duration:.1f}s exceeds maximum allowed duration of {settings.WHISPER_MAX_AUDIO_DURATION_SECONDS:.1f}s."
+        )
+
+    return wav_duration

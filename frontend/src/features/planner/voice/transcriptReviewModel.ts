@@ -16,13 +16,26 @@ export interface RecognitionWarning {
   message: string
 }
 
+export type ReviewDestination =
+  | { type: 'new_request' }
+  | {
+      type: 'clarification'
+      workflowId: string
+      clarificationId: string
+      expectedRevision: number
+      question: string
+    }
+
 export interface TranscriptReviewState {
   requestId: string
   originalText: string
   draftText: string
   reviewedText: string | null
+  destination: ReviewDestination | null
   isEdited: boolean
   isConfirmed: boolean
+  isSubmitted: boolean
+  submittedAt: string | null
   reviewedAt: string | null // ISO string for local UI display metadata only
   audioDurationSeconds: number
   generationId: string // Local identity for invalidating stale async transcription responses
@@ -76,7 +89,8 @@ export function createReviewState(
   requestId: string,
   recognizedText: string,
   audioDurationSeconds: number,
-  generationId: string
+  generationId: string,
+  destination: ReviewDestination | null = null
 ): TranscriptReviewState {
   const warnings = evaluateRecognitionWarnings(recognizedText, audioDurationSeconds)
   return {
@@ -84,8 +98,11 @@ export function createReviewState(
     originalText: recognizedText,
     draftText: recognizedText,
     reviewedText: null,
+    destination,
     isEdited: false,
     isConfirmed: false,
+    isSubmitted: false,
+    submittedAt: null,
     reviewedAt: null,
     audioDurationSeconds,
     generationId,
@@ -103,7 +120,10 @@ export function updateDraftText(
     draftText: newDraft,
     // Invalidate review status immediately when text is edited
     reviewedText: null,
+    destination: null,
     isConfirmed: false,
+    isSubmitted: false,
+    submittedAt: null,
     reviewedAt: null,
     isEdited,
   }
@@ -116,14 +136,18 @@ export function resetDraftToOriginal(
     ...current,
     draftText: current.originalText,
     reviewedText: null,
+    destination: null,
     isConfirmed: false,
+    isSubmitted: false,
+    submittedAt: null,
     reviewedAt: null,
     isEdited: false,
   }
 }
 
 export function confirmReview(
-  current: TranscriptReviewState
+  current: TranscriptReviewState,
+  destination: ReviewDestination | null = null
 ): { state: TranscriptReviewState; error: string | null } {
   const trimmed = current.draftText.trim()
   if (!trimmed) {
@@ -145,7 +169,10 @@ export function confirmReview(
     ...current,
     draftText: trimmed,
     reviewedText: trimmed,
+    destination: destination || { type: 'new_request' },
     isConfirmed: true,
+    isSubmitted: false,
+    submittedAt: null,
     isEdited,
     reviewedAt: new Date().toISOString(),
   }
@@ -153,5 +180,15 @@ export function confirmReview(
   return {
     state: reviewedState,
     error: null,
+  }
+}
+
+export function markAsSubmitted(
+  current: TranscriptReviewState
+): TranscriptReviewState {
+  return {
+    ...current,
+    isSubmitted: true,
+    submittedAt: new Date().toISOString(),
   }
 }

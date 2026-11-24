@@ -78,17 +78,19 @@ class VoiceTranscriptionService:
                 timeout_seconds=self.config.WHISPER_CONVERSION_TIMEOUT_SECONDS,
             )
 
-            # 3. Normalize to 16kHz mono WAV via ffmpeg
-            await convert_to_wav16k(
+            # 3. Normalize to 16kHz mono WAV via ffmpeg and obtain exact audio duration
+            wav_duration = await convert_to_wav16k(
                 input_path=raw_upload_path,
                 output_path=normalized_wav_path,
                 timeout_seconds=self.config.WHISPER_CONVERSION_TIMEOUT_SECONDS,
             )
 
+            effective_duration = wav_duration if wav_duration > 0.0 else metadata.duration_seconds
+
             # 4. Invoke local Whisper adapter
             result = await self.adapter.transcribe_file(
                 audio_wav_path=normalized_wav_path,
-                duration_seconds=metadata.duration_seconds,
+                duration_seconds=effective_duration,
                 request_id=req_id,
                 language="en",
             )

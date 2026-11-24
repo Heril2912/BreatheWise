@@ -445,12 +445,30 @@ class ProposalValidationService:
         assistant_message: str | None = None,
     ) -> AssistantInterpretationResponse:
         # Execute query via ActivityService.list_activities
-        target_date = query_op.target_date or request_date
+        # If target_date is not specified, or if user asks for general/week/month range,
+        # support querying across the upcoming window (or matching query_text / all)
+        # instead of clamping from_date and to_date strictly to today.
+        q_text = (query_op.query_text or "").lower()
+        is_range_query = any(w in q_text for w in ("week", "month", "all", "upcoming", "scheduled", "my activities"))
+
+        if query_op.target_date:
+            from_d = query_op.target_date
+            to_d = query_op.target_date
+            notice_date = query_op.target_date.isoformat()
+        elif is_range_query:
+            from_d = request_date - timedelta(days=7)
+            to_d = request_date + timedelta(days=30)
+            notice_date = "the requested period"
+        else:
+            from_d = request_date
+            to_d = request_date
+            notice_date = request_date.isoformat()
+
         query = ActivityListQuery(
             status=query_op.status,
-            from_date=target_date,
-            to_date=target_date,
-            limit=10,
+            from_date=from_d,
+            to_date=to_d,
+            limit=20,
             offset=0,
         )
 
@@ -478,7 +496,7 @@ class ProposalValidationService:
         is_truncated = total_count > len(matches)
         notice = None
         if total_count == 0:
-            notice = f"No activities found for {target_date.isoformat()}."
+            notice = f"No activities found for {notice_date}."
         elif is_truncated:
             notice = f"Showing first {len(matches)} of {total_count} matching activities."
 
