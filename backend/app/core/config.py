@@ -37,6 +37,18 @@ class Settings(BaseSettings):
         default=SecretStr("insecure-dev-secret-key-change-in-production")
     )
 
+    # LM Studio / Local AI Configuration (Phase 2B.2)
+    LMSTUDIO_ENABLED: bool = True
+    LMSTUDIO_BASE_URL: str = "http://127.0.0.1:1234/v1"
+    LMSTUDIO_MODEL: str = "qwen/qwen3-4b-2507"
+    LMSTUDIO_API_KEY: SecretStr = Field(default=SecretStr(""))
+    LMSTUDIO_CONNECT_TIMEOUT_SECONDS: float = 3.0
+    LMSTUDIO_READ_TIMEOUT_SECONDS: float = 12.0
+    LMSTUDIO_TOTAL_TIMEOUT_SECONDS: float = 14.0
+    LMSTUDIO_MAX_INPUT_CHARS: int = 2000
+    LMSTUDIO_MAX_OUTPUT_TOKENS: int = 1024
+    LMSTUDIO_MAX_CANDIDATES: int = 10
+
     @model_validator(mode="after")
     def check_production_safety(self) -> Settings:
         if self.APP_ENV == "production":

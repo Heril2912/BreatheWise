@@ -1,0 +1,422 @@
+"""
+Proposal Validation and Preview Construction Service (Phase 2B.3).
+
+Validates raw model interpretation outcomes against authoritative PostgreSQL domain state
+and builds unpersisted, backend-owned proposal previews.
+
+Guarantees:
+- Model output remains untrusted.
+- Referenced candidates are re-verified against fresh database state and write permissions.
+- Stale version mismatches or mid-inference state modifications are rejected safely.
+- Never creates or updates database records, activity events, or idempotency keys.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.ai.schemas import (
+    ActivityQueryMatch,
+    AssistantClarifyResponse,
+    AssistantErrorResponse,
+    AssistantInterpretationResponse,
+    AssistantNoActionResponse,
+    AssistantProposeResponse,
+    AssistantQueryResponse,
+    CandidateActivitySummary,
+    CreateActivityPreview,
+    RawClarifyDecision,
+    RawNoActionDecision,
+    RawProposeDecision,
+    RawProposedCreateActivity,
+    RawProposedOperation,
+    RawProposedQueryActivities,
+    RawProposedUpdateActivity,
+    RawQueryDecision,
+    UpdateActivityPreview,
+)
+from app.modules.households.models import ChildProfile, GuardianRelationship
+from app.modules.identity.models import User
+from app.modules.planner.models import Activity, ActivityStatus, SubjectType
+from app.modules.planner.schemas import (
+    ActivityListQuery,
+    ActivityStatusEnum,
+    ManualCreateActivityRequest,
+    ManualUpdateActivityRequest,
+    SubjectTypeEnum,
+)
+from app.modules.planner.service import ActivityService
+
+
+class ProposalValidationService:
+    @classmethod
+    def validate_and_build_preview(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor: User,
+        outcome: (
+            RawProposeDecision
+            | RawClarifyDecision
+            | RawQueryDecision
+            | RawNoActionDecision
+        ),
+        candidate_versions: dict[uuid.UUID, int],
+        request_date: date,
+        is_capped: bool = False,
+    ) -> AssistantInterpretationResponse:
+        """
+        Takes raw interpretation outcome and validates it against current DB state.
+        Returns a discriminated AssistantInterpretationResponse.
+        """
+        # 1. Handle Clarify
+        if isinstance(outcome, RawClarifyDecision):
+            # Resolve candidate activities for the question
+            cand_summaries: list[CandidateActivitySummary] = []
+            for cid in outcome.candidate_activity_ids:
+                act = db.execute(
+                    select(Activity).where(
+                        Activity.id == cid,
+                        Activity.household_id == household_id,
+                    )
+                ).scalar_one_or_none()
+                if act and ActivityService.can_view_activity(db, act, actor.id):
+                    cand_summaries.append(
+                        CandidateActivitySummary(
+                            id=act.id,
+                            title=act.title,
+                            status=ActivityStatusEnum(act.status),
+                            scheduled_date=act.scheduled_date,
+                            scheduled_start=act.scheduled_start,
+                            subject_type=SubjectTypeEnum(act.subject_type),
+                        )
+                    )
+            return AssistantClarifyResponse(
+                question=outcome.question,
+                candidate_activities=cand_summaries,
+            )
+
+        # 2. Handle No Action
+        if isinstance(outcome, RawNoActionDecision):
+            return AssistantNoActionResponse(
+                reason=outcome.reason,
+            )
+
+        # 3. Handle Query
+        if isinstance(outcome, RawQueryDecision):
+            return cls._handle_query(
+                db=db,
+                household_id=household_id,
+                actor_id=actor.id,
+                query_op=outcome.query_operation,
+                request_date=request_date,
+            )
+
+        # 4. Handle Propose
+        if isinstance(outcome, RawProposeDecision):
+            if not outcome.operations:
+                return AssistantErrorResponse(
+                    error_code="INVALID_PROPOSAL",
+                    message="Model proposed empty operations list.",
+                )
+            
+            raw_op = outcome.operations[0]
+
+            if isinstance(raw_op, RawProposedCreateActivity):
+                return cls._build_create_preview(
+                    db=db,
+                    household_id=household_id,
+                    actor=actor,
+                    op=raw_op,
+                )
+
+            elif isinstance(raw_op, RawProposedUpdateActivity):
+                return cls._build_update_preview(
+                    db=db,
+                    household_id=household_id,
+                    actor=actor,
+                    op=raw_op,
+                    candidate_versions=candidate_versions,
+                )
+
+            elif isinstance(raw_op, RawProposedQueryActivities):
+                return cls._handle_query(
+                    db=db,
+                    household_id=household_id,
+                    actor_id=actor.id,
+                    query_op=raw_op,
+                    request_date=request_date,
+                )
+
+        return AssistantErrorResponse(
+            error_code="UNSUPPORTED_OUTCOME",
+            message="Unrecognized interpretation outcome type.",
+        )
+
+    @classmethod
+    def _build_create_preview(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor: User,
+        op: RawProposedCreateActivity,
+    ) -> AssistantInterpretationResponse:
+        # Validate creation fields using existing ManualCreateActivityRequest schema
+        try:
+            val_req = ManualCreateActivityRequest(
+                title=op.title,
+                description=op.description,
+                location=op.location,
+                subject_type=op.subject_type,
+                subject_child_id=op.subject_child_id,
+                scheduled_date=op.scheduled_date,
+                scheduled_start=op.scheduled_start,
+                scheduled_end=op.scheduled_end,
+            )
+        except Exception as exc:
+            return AssistantErrorResponse(
+                error_code="VALIDATION_FAILED",
+                message=f"Proposed activity violates domain constraints: {str(exc)}",
+            )
+
+        # Validate write permissions on subject
+        try:
+            subject_user_id, subject_child_id = (
+                ActivityService.verify_subject_write_permission(
+                    db=db,
+                    household_id=household_id,
+                    actor_id=actor.id,
+                    subject_type=val_req.subject_type,
+                    subject_child_id=val_req.subject_child_id,
+                )
+            )
+        except Exception as exc:
+            return AssistantErrorResponse(
+                error_code="PERMISSION_DENIED",
+                message=getattr(exc, "detail", str(exc)),
+            )
+
+        preview_op = CreateActivityPreview(
+            title=val_req.title,
+            description=val_req.description,
+            location=val_req.location,
+            subject_type=val_req.subject_type,
+            subject_user_id=subject_user_id,
+            subject_child_id=subject_child_id,
+            scheduled_date=val_req.scheduled_date,
+            scheduled_start=val_req.scheduled_start,
+            scheduled_end=val_req.scheduled_end,
+            raw_time_expression=op.raw_time_expression,
+            evidence=op.evidence,
+        )
+
+        return AssistantProposeResponse(
+            preview_id=uuid.uuid4(),
+            household_id=household_id,
+            actor_user_id=actor.id,
+            operation=preview_op,
+        )
+
+    @classmethod
+    def _build_update_preview(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor: User,
+        op: RawProposedUpdateActivity,
+        candidate_versions: dict[uuid.UUID, int],
+    ) -> AssistantInterpretationResponse:
+        # Re-fetch target activity freshly from DB with lock or fresh read
+        current_act = db.execute(
+            select(Activity).where(
+                Activity.id == op.target_activity_id,
+                Activity.household_id == household_id,
+            )
+        ).scalar_one_or_none()
+
+        if not current_act:
+            return AssistantErrorResponse(
+                error_code="TARGET_NOT_FOUND",
+                message="Target activity not found or no longer exists in this household.",
+            )
+
+        # Check view and write permissions
+        if not ActivityService.can_view_activity(db, current_act, actor.id):
+            return AssistantErrorResponse(
+                error_code="PERMISSION_DENIED",
+                message="Target activity is not accessible.",
+            )
+
+        if current_act.subject_type == SubjectType.ADULT.value and current_act.subject_user_id != actor.id:
+            return AssistantErrorResponse(
+                error_code="PERMISSION_DENIED",
+                message="Cannot edit another adult's activity.",
+            )
+
+        if current_act.subject_type == SubjectType.CHILD.value:
+            guardian = db.execute(
+                select(GuardianRelationship).where(
+                    GuardianRelationship.child_id == current_act.subject_child_id,
+                    GuardianRelationship.user_id == actor.id,
+                    GuardianRelationship.status == "active",
+                )
+            ).scalar_one_or_none()
+            if not guardian:
+                return AssistantErrorResponse(
+                    error_code="PERMISSION_DENIED",
+                    message="Only active guardians may edit a child's activity.",
+                )
+
+        # Check for mid-inference stale version change
+        if op.target_activity_id in candidate_versions:
+            initial_version = candidate_versions[op.target_activity_id]
+            if current_act.version != initial_version:
+                return AssistantErrorResponse(
+                    error_code="STALE_CONTEXT",
+                    message=f"Target activity was modified during interpretation (current version {current_act.version} != expected {initial_version}). Please re-evaluate.",
+                )
+
+        # Validate update request semantics against ManualUpdateActivityRequest
+        try:
+            val_update = ManualUpdateActivityRequest(
+                expected_version=current_act.version,
+                title=op.title,
+                description=op.description,
+                location=op.location,
+                status=op.status,
+                scheduled_date=op.scheduled_date,
+                scheduled_start=op.scheduled_start,
+                scheduled_end=op.scheduled_end,
+                clear_fields=op.clear_fields,
+            )
+        except Exception as exc:
+            return AssistantErrorResponse(
+                error_code="VALIDATION_FAILED",
+                message=f"Proposed update violates domain contracts: {str(exc)}",
+            )
+
+        # Capture authoritative before state
+        before_state: dict[str, Any] = {
+            "title": current_act.title,
+            "description": current_act.description,
+            "location": current_act.location,
+            "status": current_act.status,
+            "scheduled_date": current_act.scheduled_date.isoformat() if current_act.scheduled_date else None,
+            "scheduled_start": current_act.scheduled_start.isoformat() if current_act.scheduled_start else None,
+            "scheduled_end": current_act.scheduled_end.isoformat() if current_act.scheduled_end else None,
+            "version": current_act.version,
+        }
+
+        # Calculate proposed changes diff
+        proposed_changes: dict[str, Any] = {}
+        if val_update.title is not None and val_update.title != current_act.title:
+            proposed_changes["title"] = val_update.title
+        if val_update.description is not None and val_update.description != current_act.description:
+            proposed_changes["description"] = val_update.description
+        if val_update.location is not None and val_update.location != current_act.location:
+            proposed_changes["location"] = val_update.location
+        if val_update.status is not None and val_update.status.value != current_act.status:
+            proposed_changes["status"] = val_update.status.value
+
+        if "schedule" in val_update.clear_fields:
+            proposed_changes["scheduled_date"] = None
+            proposed_changes["scheduled_start"] = None
+            proposed_changes["scheduled_end"] = None
+        else:
+            if "description" in val_update.clear_fields:
+                proposed_changes["description"] = None
+            if "location" in val_update.clear_fields:
+                proposed_changes["location"] = None
+            if "scheduled_date" in val_update.clear_fields:
+                proposed_changes["scheduled_date"] = None
+            if "scheduled_start" in val_update.clear_fields:
+                proposed_changes["scheduled_start"] = None
+            if "scheduled_end" in val_update.clear_fields:
+                proposed_changes["scheduled_end"] = None
+
+            if val_update.scheduled_date is not None:
+                proposed_changes["scheduled_date"] = val_update.scheduled_date.isoformat()
+                proposed_changes["scheduled_start"] = None
+                proposed_changes["scheduled_end"] = None
+            if val_update.scheduled_start is not None:
+                proposed_changes["scheduled_start"] = val_update.scheduled_start.isoformat()
+                proposed_changes["scheduled_date"] = None
+            if val_update.scheduled_end is not None:
+                proposed_changes["scheduled_end"] = val_update.scheduled_end.isoformat()
+
+        preview_op = UpdateActivityPreview(
+            target_activity_id=current_act.id,
+            target_version=current_act.version,
+            before_state=before_state,
+            proposed_changes=proposed_changes,
+            clear_fields=val_update.clear_fields,
+            raw_time_expression=op.raw_time_expression,
+            evidence=op.evidence,
+        )
+
+        return AssistantProposeResponse(
+            preview_id=uuid.uuid4(),
+            household_id=household_id,
+            actor_user_id=actor.id,
+            operation=preview_op,
+        )
+
+    @classmethod
+    def _handle_query(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor_id: uuid.UUID,
+        query_op: RawProposedQueryActivities,
+        request_date: date,
+    ) -> AssistantInterpretationResponse:
+        # Execute query via ActivityService.list_activities
+        target_date = query_op.target_date or request_date
+        query = ActivityListQuery(
+            status=query_op.status,
+            from_date=target_date,
+            to_date=target_date,
+            limit=10,
+            offset=0,
+        )
+
+        activities, total_count = ActivityService.list_activities(
+            db=db,
+            household_id=household_id,
+            actor_id=actor_id,
+            query=query,
+        )
+
+        matches = [
+            ActivityQueryMatch(
+                id=a.id,
+                title=a.title,
+                status=ActivityStatusEnum(a.status),
+                scheduled_date=a.scheduled_date,
+                scheduled_start=a.scheduled_start,
+                scheduled_end=a.scheduled_end,
+                location=a.location,
+                subject_type=SubjectTypeEnum(a.subject_type),
+            )
+            for a in activities
+        ]
+
+        is_truncated = total_count > len(matches)
+        notice = None
+        if total_count == 0:
+            notice = f"No activities found for {target_date.isoformat()}."
+        elif is_truncated:
+            notice = f"Showing first {len(matches)} of {total_count} matching activities."
+
+        return AssistantQueryResponse(
+            query_text=query_op.query_text,
+            matching_activities=matches,
+            total_matches=total_count,
+            is_truncated=is_truncated,
+            notice=notice,
+        )
