@@ -500,6 +500,13 @@ export function TypedAssistantSection({
                 </span>
               </div>
 
+              {/* Conversational message from assistant */}
+              {activeResponse.assistant_message && (
+                <div className="assistant-conversational-message" style={{ margin: '0.4rem 0 0.6rem 0', fontSize: '0.875rem', color: 'var(--color-ink)' }}>
+                  💬 {activeResponse.assistant_message}
+                </div>
+              )}
+
               {activeResponse.operation.operation === 'create_activity' && (
                 <CreateProposalView preview={activeResponse.operation} timezone={householdTimezone} />
               )}
@@ -555,7 +562,15 @@ export function TypedAssistantSection({
                   </span>
                 </div>
               </div>
-              <p style={{ margin: '0.25rem 0', fontSize: '0.875rem', fontWeight: 500 }}>
+
+              {/* Render conversational message if distinct from canonical question */}
+              {activeResponse.assistant_message && activeResponse.assistant_message !== activeResponse.question && (
+                <div style={{ margin: '0.35rem 0', fontSize: '0.875rem', color: 'var(--color-ink)' }}>
+                  💬 {activeResponse.assistant_message}
+                </div>
+              )}
+
+              <p style={{ margin: '0.25rem 0', fontSize: '0.875rem', fontWeight: 600 }}>
                 {activeResponse.question}
               </p>
 
@@ -613,6 +628,11 @@ export function TypedAssistantSection({
                   </span>
                 </div>
               </div>
+              {activeResponse.assistant_message && (
+                <div style={{ margin: '0.35rem 0', fontSize: '0.875rem', color: 'var(--color-ink)' }}>
+                  💬 {activeResponse.assistant_message}
+                </div>
+              )}
               {activeResponse.notice && (
                 <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--color-ink-muted)' }}>
                   {activeResponse.notice}
@@ -646,6 +666,11 @@ export function TypedAssistantSection({
               <div className="assistant-card-header">
                 <span className="assistant-badge badge-rejected">No Action Taken</span>
               </div>
+              {activeResponse.assistant_message && (
+                <div style={{ margin: '0.35rem 0', fontSize: '0.875rem', color: 'var(--color-ink)' }}>
+                  💬 {activeResponse.assistant_message}
+                </div>
+              )}
               <p style={{ margin: 0, fontSize: '0.875rem' }}>{activeResponse.reason}</p>
               {activeResponse.preserved_intent && (
                 <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
@@ -771,11 +796,26 @@ function CreateProposalView({
                 ({timezone})
               </span>
             )}
+            {preview.duration_minutes && (
+              <span> &bull; Duration: {preview.duration_minutes} mins</span>
+            )}
             {!preview.scheduled_date && !preview.scheduled_start && (
               <span style={{ fontStyle: 'italic', color: 'var(--color-ink-muted)' }}>Unscheduled</span>
             )}
           </td>
         </tr>
+        {preview.unresolved_constraints && preview.unresolved_constraints.length > 0 && (
+          <tr>
+            <th>Notes / Unresolved</th>
+            <td>
+              {preview.unresolved_constraints.map((uc, i) => (
+                <div key={i} style={{ fontSize: '0.75rem', color: '#b45309' }}>
+                  ⚠️ {uc.constraint_type}: &quot;{uc.raw_expression}&quot; ({uc.reason})
+                </div>
+              ))}
+            </td>
+          </tr>
+        )}
         <tr>
           <th>Subject</th>
           <td style={{ textTransform: 'capitalize' }}>{preview.subject_type}</td>

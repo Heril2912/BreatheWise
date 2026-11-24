@@ -22,7 +22,21 @@ from app.modules.planner.schemas import (
     SupportedOperationEnum,
 )
 
-INTERPRETATION_SCHEMA_VERSION = "2026-11-24.v1"
+INTERPRETATION_SCHEMA_VERSION = "2026-11-24.v2"
+
+
+class ScheduleTypeEnum(str, Enum):
+    UNSCHEDULED = "unscheduled"
+    DATE_ONLY = "date_only"
+    EXACT_TIME = "exact_time"
+
+
+class UnresolvedConstraint(BaseModel):
+    """Represents a constraint extracted from user text that cannot yet be executed in the owning domain."""
+    model_config = ConfigDict(extra="forbid")
+    constraint_type: str = Field(..., max_length=100)  # e.g., "recurrence", "flexibility_window", "weather_condition"
+    raw_expression: str = Field(..., max_length=500)
+    reason: str = Field(..., max_length=500)
 
 
 class InterpretationEvidence(BaseModel):
@@ -49,10 +63,13 @@ class RawProposedCreateActivity(BaseModel):
     location: str | None = Field(default=None, max_length=200)
     subject_type: SubjectTypeEnum = SubjectTypeEnum.ADULT
     subject_child_id: uuid.UUID | None = None
+    schedule_type: ScheduleTypeEnum | None = None
     scheduled_date: date | None = None
     scheduled_start: datetime | None = None
     scheduled_end: datetime | None = None
+    duration_minutes: int | None = Field(default=None, ge=1, le=1440)
     raw_time_expression: str | None = Field(default=None, max_length=200)
+    unresolved_constraints: list[UnresolvedConstraint] = Field(default_factory=list)
     evidence: list[InterpretationEvidence] = Field(default_factory=list, max_length=10)
 
     @field_validator("title")
@@ -61,10 +78,14 @@ class RawProposedCreateActivity(BaseModel):
         s = v.strip()
         if not s:
             raise ValueError("Activity title cannot be empty or whitespace.")
+        # Reject generic fallback titles from extraction failure
+        if s.lower() in {"activity", "unscheduled", "new activity", "none", "null"}:
+            raise ValueError("A meaningful, specific activity title is required; generic fallback titles are rejected.")
         return s
 
     @model_validator(mode="after")
     def validate_schedule_consistency(self) -> RawProposedCreateActivity:
+        # Infer or validate schedule_type
         if self.scheduled_date is not None and (
             self.scheduled_start is not None or self.scheduled_end is not None
         ):
@@ -77,6 +98,23 @@ class RawProposedCreateActivity(BaseModel):
             and self.scheduled_end <= self.scheduled_start
         ):
             raise ValueError("scheduled_end must be strictly after scheduled_start.")
+
+        # Duration consistency with scheduled_start/end
+        if self.scheduled_start is not None and self.scheduled_end is not None and self.duration_minutes is not None:
+            calc_minutes = int((self.scheduled_end - self.scheduled_start).total_seconds() / 60)
+            if self.duration_minutes != calc_minutes:
+                raise ValueError(
+                    f"duration_minutes ({self.duration_minutes}) conflicts with start/end duration ({calc_minutes} mins)."
+                )
+
+        if self.schedule_type is None:
+            if self.scheduled_start is not None:
+                self.schedule_type = ScheduleTypeEnum.EXACT_TIME
+            elif self.scheduled_date is not None:
+                self.schedule_type = ScheduleTypeEnum.DATE_ONLY
+            else:
+                self.schedule_type = ScheduleTypeEnum.UNSCHEDULED
+
         return self
 
 
@@ -100,11 +138,14 @@ class RawProposedUpdateActivity(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     location: str | None = Field(default=None, max_length=200)
     status: ActivityStatusEnum | None = None
+    schedule_type: ScheduleTypeEnum | None = None
     scheduled_date: date | None = None
     scheduled_start: datetime | None = None
     scheduled_end: datetime | None = None
+    duration_minutes: int | None = Field(default=None, ge=1, le=1440)
     raw_time_expression: str | None = Field(default=None, max_length=200)
     clear_fields: list[str] = Field(default_factory=list, max_length=6)
+    unresolved_constraints: list[UnresolvedConstraint] = Field(default_factory=list)
     evidence: list[InterpretationEvidence] = Field(default_factory=list, max_length=10)
 
     @field_validator("title")
@@ -114,6 +155,8 @@ class RawProposedUpdateActivity(BaseModel):
             s = v.strip()
             if not s:
                 raise ValueError("Activity title cannot be empty or whitespace.")
+            if s.lower() in {"activity", "unscheduled", "new activity", "none", "null"}:
+                raise ValueError("Activity title cannot be a generic fallback.")
             return s
         return None
 
@@ -171,11 +214,11 @@ RawProposedOperation = Annotated[
 ]
 
 
-# Discriminated interpretation outcomes
+# Discriminated interpretation outcomes with hybrid conversational message
 class RawProposeDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["propose"] = "propose"
-    # Phase 2B.2 prefers exactly 1 operation per interpretation
+    assistant_message: str | None = Field(default=None, max_length=500, description="Compact user-facing conversational explanation")
     operations: list[RawProposedOperation] = Field(..., min_length=1, max_length=1)
 
 
@@ -183,12 +226,26 @@ class RawClarifyDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["clarify"] = "clarify"
     question: str = Field(..., min_length=1, max_length=500)
+    assistant_message: str | None = Field(default=None, max_length=500, description="Canonical user-facing question/message")
     candidate_activity_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
+
+    @field_validator("question")
+    @classmethod
+    def validate_no_raw_uuids_in_question(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("Clarification question cannot be empty.")
+        # Reject asking the user for internal IDs/UUIDs
+        lower = s.lower()
+        if "or id" in lower or "activity id" in lower or "uuid" in lower:
+            raise ValueError("Clarification question must not ask users for internal IDs or technical UUIDs.")
+        return s
 
 
 class RawQueryDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["query"] = "query"
+    assistant_message: str | None = Field(default=None, max_length=500)
     query_operation: RawProposedQueryActivities
 
 
@@ -196,6 +253,7 @@ class RawNoActionDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["no_action"] = "no_action"
     reason: str = Field(..., min_length=1, max_length=500)
+    assistant_message: str | None = Field(default=None, max_length=500)
 
 
 RawInterpretationPayload = Annotated[
@@ -215,13 +273,45 @@ class CandidateActivitySummary(BaseModel):
     subject_type: SubjectTypeEnum = SubjectTypeEnum.ADULT
 
 
+class ConversationTurnSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    turn_id: str
+    role: Literal["user", "assistant"]
+    text: str = Field(..., max_length=1000)
+
+
+class PartialDraftActivity(BaseModel):
+    """Accumulated validated/partial draft from prior turns."""
+    model_config = ConfigDict(extra="forbid")
+    operation: SupportedOperationEnum
+    target_activity_id: uuid.UUID | None = None
+    title: str | None = None
+    description: str | None = None
+    location: str | None = None
+    schedule_type: ScheduleTypeEnum | None = None
+    scheduled_date: date | None = None
+    scheduled_start: datetime | None = None
+    scheduled_end: datetime | None = None
+    duration_minutes: int | None = None
+    raw_time_expression: str | None = None
+    clear_fields: list[str] = Field(default_factory=list)
+
+
 class InterpretationContextEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid")
     user_text: str = Field(..., min_length=1, max_length=2000)
     timezone: str = Field(default="UTC", max_length=100)
     request_timestamp: datetime = Field(...)
     candidates: list[CandidateActivitySummary] = Field(default_factory=list, max_length=10)
-    pending_context: str | None = Field(default=None, max_length=500)
+    pending_context: str | None = Field(default=None, max_length=1000)
+    
+    # Phase 3A.1 Context Expansion
+    original_request_text: str | None = Field(default=None, max_length=2000)
+    accumulated_draft: PartialDraftActivity | None = None
+    pending_question: str | None = Field(default=None, max_length=500)
+    unresolved_fields: list[str] = Field(default_factory=list, max_length=10)
+    previous_assistant_message: str | None = Field(default=None, max_length=1000)
+    recent_turns: list[ConversationTurnSummary] = Field(default_factory=list, max_length=6)
 
     @field_validator("user_text")
     @classmethod
@@ -277,10 +367,13 @@ class CreateActivityPreview(BaseModel):
     subject_type: SubjectTypeEnum = SubjectTypeEnum.ADULT
     subject_user_id: uuid.UUID | None = None
     subject_child_id: uuid.UUID | None = None
+    schedule_type: ScheduleTypeEnum = ScheduleTypeEnum.UNSCHEDULED
     scheduled_date: date | None = None
     scheduled_start: datetime | None = None
     scheduled_end: datetime | None = None
+    duration_minutes: int | None = None
     raw_time_expression: str | None = None
+    unresolved_constraints: list[UnresolvedConstraint] = Field(default_factory=list)
     evidence: list[InterpretationEvidence] = Field(default_factory=list)
 
 
@@ -294,7 +387,10 @@ class UpdateActivityPreview(BaseModel):
     before_state: dict[str, Any]
     proposed_changes: dict[str, Any]
     clear_fields: list[str] = Field(default_factory=list)
+    schedule_type: ScheduleTypeEnum | None = None
+    duration_minutes: int | None = None
     raw_time_expression: str | None = None
+    unresolved_constraints: list[UnresolvedConstraint] = Field(default_factory=list)
     evidence: list[InterpretationEvidence] = Field(default_factory=list)
 
 
@@ -307,6 +403,7 @@ ValidatedPreviewOperation = Annotated[
 class ProposalPreviewResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     result_kind: Literal["unpersisted_preview"] = "unpersisted_preview"
+    assistant_message: str | None = None
     operation: ValidatedPreviewOperation
 
 
@@ -326,6 +423,9 @@ class AssistantProposeResponse(BaseModel):
     review_required: Literal[True] = True
     operation: ValidatedPreviewOperation
     expires_at: datetime
+    assistant_message: str | None = Field(
+        default=None, description="User-facing conversational explanation"
+    )
     notice: str = Field(
         default="This is a pending proposal awaiting user review. No activity changes have been saved."
     )
@@ -341,7 +441,11 @@ class AssistantClarifyResponse(BaseModel):
     clarification_id: uuid.UUID | None = None
     turn_number: int = 1
     question: str
+    assistant_message: str | None = Field(
+        default=None, description="User-facing conversational question"
+    )
     candidate_activities: list[CandidateActivitySummary] = Field(default_factory=list)
+    unresolved_fields: list[str] = Field(default_factory=list)
     expires_at: datetime | None = None
 
 
@@ -364,6 +468,9 @@ class AssistantQueryResponse(BaseModel):
     matching_activities: list[ActivityQueryMatch]
     total_matches: int
     is_truncated: bool
+    assistant_message: str | None = Field(
+        default=None, description="Conversational explanation of query results"
+    )
     notice: str | None = None
 
 
@@ -371,6 +478,9 @@ class AssistantNoActionResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     result_kind: Literal["no_action"] = "no_action"
     reason: str
+    assistant_message: str | None = Field(
+        default=None, description="Conversational explanation of why no action was taken"
+    )
     preserved_intent: str | None = None
 
 

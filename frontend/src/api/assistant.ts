@@ -15,6 +15,13 @@ import { apiClient } from './client'
 export type ActivityStatus = 'planned' | 'in_progress' | 'completed' | 'cancelled'
 export type SubjectType = 'adult' | 'child'
 export type SupportedOperation = 'create_activity' | 'update_activity' | 'query_activities'
+export type ScheduleType = 'unscheduled' | 'date_only' | 'exact_time'
+
+export interface UnresolvedConstraint {
+  constraint_type: string
+  raw_expression: string
+  reason: string
+}
 
 export interface InterpretationEvidence {
   turn_id?: string
@@ -29,9 +36,12 @@ export interface CreateActivityPreview {
   subject_type: SubjectType
   subject_user_id?: string | null
   subject_child_id?: string | null
+  schedule_type?: ScheduleType | null
   scheduled_date?: string | null // YYYY-MM-DD
   scheduled_start?: string | null // ISO 8601
   scheduled_end?: string | null // ISO 8601
+  duration_minutes?: number | null
+  unresolved_constraints?: UnresolvedConstraint[]
   raw_time_expression?: string | null
   evidence: InterpretationEvidence[]
 }
@@ -43,6 +53,9 @@ export interface UpdateActivityPreview {
   before_state: Record<string, unknown>
   proposed_changes: Record<string, unknown>
   clear_fields: string[]
+  schedule_type?: ScheduleType | null
+  duration_minutes?: number | null
+  unresolved_constraints?: UnresolvedConstraint[]
   raw_time_expression?: string | null
   evidence: InterpretationEvidence[]
 }
@@ -69,6 +82,7 @@ export interface AssistantProposeResponse {
   review_required: true
   operation: ValidatedPreviewOperation
   expires_at: string
+  assistant_message?: string | null
   notice?: string
 }
 
@@ -81,6 +95,7 @@ export interface AssistantClarifyResponse {
   question: string
   candidate_activities: CandidateActivitySummary[]
   expires_at?: string | null
+  assistant_message?: string | null
 }
 
 export interface ActivityQueryMatch {
@@ -101,12 +116,14 @@ export interface AssistantQueryResponse {
   total_matches: number
   is_truncated: boolean
   notice?: string | null
+  assistant_message?: string | null
 }
 
 export interface AssistantNoActionResponse {
   result_kind: 'no_action'
   reason: string
   preserved_intent?: string | null
+  assistant_message?: string | null
 }
 
 export interface AssistantErrorResponse {

@@ -24,7 +24,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.ai.candidate_retrieval import CandidateRetrievalService
-from app.ai.models import AssistantClarification, AssistantProposal, AssistantWorkflow, utc_now
+from sqlalchemy import select
+from app.ai.models import (
+    AssistantClarification,
+    AssistantProposal,
+    AssistantProposalState,
+    AssistantWorkflow,
+    utc_now,
+)
 from app.ai.proposal_validator import ProposalValidationService
 from app.ai.workflow_service import WorkflowService
 from app.core.config import settings
@@ -42,6 +49,9 @@ from app.ai.schemas import (
     CreateActivityPreview,
     InterpretationContextEnvelope,
     InterpretationRequestPayload,
+    ConversationTurnSummary,
+    PartialDraftActivity,
+    SupportedOperationEnum,
     ProposalApplyResponse,
     ProposalPreviewResult,
     ProposalRejectResponse,
@@ -161,6 +171,7 @@ async def interpret_user_request(
             reference_timestamp=request_timestamp,
             operation=preview_response.operation,
             submission_key=payload.submission_key,
+            assistant_message=preview_response.assistant_message,
         )
         db.commit()
         return persisted_response
@@ -176,6 +187,7 @@ async def interpret_user_request(
             question=preview_response.question,
             candidate_activities=preview_response.candidate_activities,
             submission_key=payload.submission_key,
+            assistant_message=preview_response.assistant_message,
         )
         db.commit()
         return persisted_clarify
@@ -381,18 +393,68 @@ async def reply_to_clarification(
         limit=10,
     )
 
-    pending_context_str = (
-        f"Prior User Request: \"{wf.initial_text}\"\n"
-        f"Assistant Clarification Question: \"{clar.question}\"\n"
-        f"User Clarification Answer: \"{payload.reply_text}\""
-    )
+    recent_turns: list[ConversationTurnSummary] = [
+        ConversationTurnSummary(
+            turn_id="turn-user-1",
+            role="user",
+            text=wf.initial_text,
+        ),
+        ConversationTurnSummary(
+            turn_id=f"turn-assistant-{clar.turn_number}",
+            role="assistant",
+            text=clar.question,
+        ),
+        ConversationTurnSummary(
+            turn_id=f"turn-user-{clar.turn_number+1}",
+            role="user",
+            text=payload.reply_text,
+        ),
+    ]
 
+    active_prop = db.execute(
+        select(AssistantProposal)
+        .where(
+            AssistantProposal.workflow_id == wf.id,
+            AssistantProposal.status == AssistantProposalState.PENDING.value,
+        )
+        .order_by(AssistantProposal.created_at.desc())
+    ).scalars().first()
+
+    if active_prop:
+        pc = active_prop.proposed_changes
+        accumulated_draft = PartialDraftActivity(
+            operation=SupportedOperationEnum(active_prop.operation),
+            target_activity_id=active_prop.target_activity_id,
+            title=pc.get("title"),
+            description=pc.get("description"),
+            location=pc.get("location"),
+            scheduled_date=datetime.fromisoformat(pc["scheduled_date"]).date() if pc.get("scheduled_date") else None,
+            scheduled_start=datetime.fromisoformat(pc["scheduled_start"]) if pc.get("scheduled_start") else None,
+            scheduled_end=datetime.fromisoformat(pc["scheduled_end"]) if pc.get("scheduled_end") else None,
+            raw_time_expression=active_prop.raw_time_expression,
+        )
+    else:
+        accumulated_draft = PartialDraftActivity(
+            operation=SupportedOperationEnum.CREATE_ACTIVITY,
+            title=wf.initial_text,
+        )
+
+    pending_context_str = (
+        f"Prior User Request: {wf.initial_text}\n"
+        f"Assistant Clarification Question: {clar.question}\n"
+        f"User Clarification Answer: {payload.reply_text}"
+    )
     context = InterpretationContextEnvelope(
         user_text=payload.reply_text,
         timezone=tz_name,
         request_timestamp=request_timestamp,
         candidates=retrieval_result.candidates,
         pending_context=pending_context_str,
+        original_request_text=wf.initial_text,
+        accumulated_draft=accumulated_draft,
+        pending_question=clar.question,
+        previous_assistant_message=clar.question,
+        recent_turns=recent_turns,
     )
 
     # 6. Invoke interpretation service
@@ -428,6 +490,7 @@ async def reply_to_clarification(
             operation=preview_response.operation,
             workflow_id=wf.id,
             expected_revision=wf.revision,
+            assistant_message=preview_response.assistant_message,
         )
         db.commit()
         return persisted_response
@@ -444,6 +507,7 @@ async def reply_to_clarification(
             candidate_activities=preview_response.candidate_activities,
             workflow_id=wf.id,
             expected_revision=wf.revision,
+            assistant_message=preview_response.assistant_message,
         )
         db.commit()
         return persisted_clarify

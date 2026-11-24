@@ -200,6 +200,7 @@ class WorkflowService:
         submission_key: str | None = None,
         workflow_id: uuid.UUID | None = None,
         expected_revision: int | None = None,
+        assistant_message: str | None = None,
     ) -> AssistantProposeResponse:
         """
         Persists a pending proposal in the database.
@@ -304,6 +305,7 @@ class WorkflowService:
             review_required=True,
             operation=operation,
             expires_at=expires_at,
+            assistant_message=assistant_message,
             notice="This is a pending proposal awaiting user review. No activity changes have been saved.",
         )
 
@@ -321,6 +323,7 @@ class WorkflowService:
         submission_key: str | None = None,
         workflow_id: uuid.UUID | None = None,
         expected_revision: int | None = None,
+        assistant_message: str | None = None,
     ) -> AssistantClarifyResponse:
         """
         Persists a pending clarification question in the database.
@@ -387,6 +390,7 @@ class WorkflowService:
             question=question,
             candidate_activities=candidate_activities,
             expires_at=expires_at,
+            assistant_message=assistant_message or question,
         )
 
     @classmethod

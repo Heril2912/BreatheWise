@@ -180,7 +180,15 @@ class InterpretationService:
 
         # 5. Check candidate reference validity and evidence quote presence
         valid_candidate_ids = {c.id for c in context.candidates}
-        verification_error = self._verify_domain_integrity(parsed_payload, valid_candidate_ids, context.user_text)
+        full_evidence_corpus = context.user_text
+        if context.original_request_text:
+            full_evidence_corpus += f" {context.original_request_text}"
+        if context.pending_question:
+            full_evidence_corpus += f" {context.pending_question}"
+        if context.recent_turns:
+            for t in context.recent_turns:
+                full_evidence_corpus += f" {t.text}"
+        verification_error = self._verify_domain_integrity(parsed_payload, valid_candidate_ids, full_evidence_corpus)
         if verification_error:
             diag = InterpretationDiagnostics(
                 prompt_version=prompt_version,
@@ -244,21 +252,40 @@ class InterpretationService:
                         continue
                     op_type = raw_op.get("operation")
                     if op_type == "create_activity":
-                        # If title is omitted or null, infer from user text or default
+                        # In Phase 3A.1, target_activity_id MUST NOT be passed or accepted in create
+                        # Explicitly reject placeholder IDs like 'none' or uuid strings in create
+                        t_id = raw_op.get("target_activity_id")
+                        if t_id is not None and str(t_id).strip().lower() not in ("", "none", "null"):
+                            return None, "Operation 'create_activity' cannot include a 'target_activity_id'."
+
                         title = raw_op.get("title")
-                        if not title:
-                            # Try to extract reasonable default title if missing
-                            title = "Activity"
-                        
+                        # Do not supply misleading defaults like 'Activity' or 'Unscheduled'.
+                        # If title is missing or empty, RawProposedCreateActivity validation will reject it.
+
                         # Handle HH:MM scheduled_start vs full ISO date
                         s_start = raw_op.get("scheduled_start")
                         s_date = raw_op.get("scheduled_date")
                         if s_start and len(str(s_start)) == 5 and ":" in str(s_start):
-                            # e.g. "07:00" -> combine with scheduled_date or leave as raw_time_expression
                             raw_time = raw_op.get("raw_time_expression") or s_start
                             s_start = None
                         else:
                             raw_time = raw_op.get("raw_time_expression")
+
+                        # Reconcile schedule mutual exclusivity:
+                        # If both scheduled_start and scheduled_date were emitted, exact_time takes precedence
+                        # and scheduled_date is dropped to prevent domain validation failure.
+                        sched_type = raw_op.get("schedule_type")
+                        cleaned_date = s_date if s_date and s_date != "none" else None
+                        cleaned_start = s_start if s_start and s_start != "none" else None
+                        cleaned_end = raw_op.get("scheduled_end") if raw_op.get("scheduled_end") != "none" else None
+
+                        if cleaned_start is not None:
+                            sched_type = "exact_time"
+                            cleaned_date = None
+                        elif cleaned_date is not None:
+                            sched_type = "date_only"
+                        elif sched_type is None:
+                            sched_type = "unscheduled"
 
                         cleaned_op = {
                             "operation": "create_activity",
@@ -266,25 +293,35 @@ class InterpretationService:
                             "description": raw_op.get("description"),
                             "location": raw_op.get("location"),
                             "subject_type": raw_op.get("subject_type") or "adult",
-                            "scheduled_date": s_date if s_date and s_date != "none" else None,
-                            "scheduled_start": s_start if s_start and s_start != "none" else None,
-                            "scheduled_end": raw_op.get("scheduled_end") if raw_op.get("scheduled_end") != "none" else None,
+                            "schedule_type": sched_type,
+                            "scheduled_date": cleaned_date,
+                            "scheduled_start": cleaned_start,
+                            "scheduled_end": cleaned_end,
+                            "duration_minutes": raw_op.get("duration_minutes"),
+                            "unresolved_constraints": raw_op.get("unresolved_constraints") or [],
                             "raw_time_expression": raw_time,
                             "evidence": raw_op.get("evidence") or [],
                         }
                         cleaned_ops.append(cleaned_op)
                     elif op_type == "update_activity":
                         t_id = raw_op.get("target_activity_id")
+                        if t_id is None or str(t_id).strip().lower() in ("", "none", "null"):
+                            return None, "Operation 'update_activity' requires a valid 'target_activity_id'."
+
+                        raw_time = raw_op.get("raw_time_expression")
                         cleaned_op = {
                             "operation": "update_activity",
                             "target_activity_id": t_id,
                             "title": raw_op.get("title"),
                             "description": raw_op.get("description"),
                             "location": raw_op.get("location"),
+                            "schedule_type": raw_op.get("schedule_type"),
                             "scheduled_date": raw_op.get("scheduled_date"),
                             "scheduled_start": raw_op.get("scheduled_start"),
                             "scheduled_end": raw_op.get("scheduled_end"),
-                            "raw_time_expression": raw_op.get("raw_time_expression"),
+                            "duration_minutes": raw_op.get("duration_minutes"),
+                            "unresolved_constraints": raw_op.get("unresolved_constraints") or [],
+                            "raw_time_expression": raw_time,
                             "clear_fields": raw_op.get("clear_fields") or [],
                             "evidence": raw_op.get("evidence") or [],
                         }
@@ -292,13 +329,20 @@ class InterpretationService:
                     else:
                         cleaned_ops.append(raw_op)
 
-                clean_data = {"decision": "propose", "operations": cleaned_ops}
+                clean_data = {
+                    "decision": "propose",
+                    "assistant_message": data.get("assistant_message"),
+                    "operations": cleaned_ops,
+                }
                 return RawProposeDecision.model_validate(clean_data), None
 
             elif decision == "clarify":
+                question = data.get("question") or data.get("reason") or data.get("assistant_message")
+                assistant_msg = data.get("assistant_message") or data.get("question") or data.get("reason")
                 clean_data = {
                     "decision": "clarify",
-                    "question": data.get("question"),
+                    "assistant_message": assistant_msg,
+                    "question": question,
                     "candidate_activity_ids": data.get("candidate_activity_ids") or [],
                 }
                 return RawClarifyDecision.model_validate(clean_data), None
@@ -322,14 +366,18 @@ class InterpretationService:
                         q_op["evidence"] = [{"quote": q_op.get("query_text") or "activities"}]
                 clean_data = {
                     "decision": "query",
+                    "assistant_message": data.get("assistant_message"),
                     "query_operation": q_op,
                 }
                 return RawQueryDecision.model_validate(clean_data), None
 
             elif decision == "no_action":
+                reason = data.get("reason") or data.get("assistant_message") or "No action required for this request."
+                assistant_msg = data.get("assistant_message") or reason
                 clean_data = {
                     "decision": "no_action",
-                    "reason": data.get("reason"),
+                    "assistant_message": assistant_msg,
+                    "reason": reason,
                 }
                 return RawNoActionDecision.model_validate(clean_data), None
 
@@ -339,6 +387,7 @@ class InterpretationService:
             return None, str(err)
         except Exception as exc:
             return None, f"Parsing exception: {str(exc)}"
+
 
     def _verify_domain_integrity(
         self,

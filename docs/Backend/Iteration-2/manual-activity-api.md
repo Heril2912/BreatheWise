@@ -284,3 +284,55 @@ When connecting frontend components to these routes via `frontend/src/api/client
    - If a network error or timeout occurs, retrying with the same key safely returns the created activity without duplicate records.
 4. **Context Switching**:
    - The route is scoped by `:household_id`. Whenever the active household switcher changes context, all activity queries must re-scope to the new ID, immediately dropping stale activity records from memory.
+
+---
+
+## 5. Phase 3A.1 Assistant Interpretation & Hybrid Contracts
+
+The Assistant Interpretation endpoint (`POST /api/v1/households/{household_id}/assistant/interpret`) operates under the versioned schema contract `2026-11-24.v2` and incorporates the following domain and hybrid response semantics:
+
+### 5.1 Hybrid Response Contract
+Model responses generate both structured operational data and a concise user-facing explanation (`assistant_message`) in a single inference call:
+```json
+{
+  "decision": "propose",
+  "assistant_message": "I've drafted a morning jog for tomorrow at Central Park.",
+  "operations": [
+    {
+      "operation": "create_activity",
+      "title": "Morning Jog",
+      "location": "Central Park",
+      "subject_type": "adult",
+      "schedule_type": "date_only",
+      "scheduled_date": "2026-11-25",
+      "evidence": [{"quote": "Morning Jog"}]
+    }
+  ]
+}
+```
+
+### 5.2 Operation-Specific Separation
+- **`create_activity`**: Forbids `target_activity_id`. Any presence of a target ID or placeholder (such as `"none"` or `"null"`) is rejected. Misleading fallback titles (such as `"Activity"`, `"Unscheduled"`, or `"none"`) are strictly rejected by domain validation.
+- **`update_activity`**: Strictly requires a valid `target_activity_id` matching an authorized candidate activity provided in the context. Placeholders like `"none"` are rejected.
+- **`clarify`**: User-facing questions must never request raw technical IDs or UUIDs from users. Must ask contextual questions based on titles or times.
+
+### 5.3 Schedule Constraint Semantics Matrix
+| Schedule Type | `scheduled_date` | `scheduled_start` | `scheduled_end` | `duration_minutes` | Rules / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `unscheduled` | `null` | `null` | `null` | `null` | Floating task without assigned date or time. |
+| `date_only` | Required (YYYY-MM-DD) | `null` | `null` | `null` | Day-bound task; exact start/end forbidden. |
+| `exact_time` | `null` | Required (ISO 8601 UTC) | Optional (ISO 8601 UTC) | Optional (int) | Must use `scheduled_start`. If both `end` and `duration` present, they must be consistent. |
+
+### 5.4 Constraint Support Matrix
+- **Supported Constraints**: Exact start datetime, scheduled date, duration in minutes, clearable fields (`description`, `location`, `schedule`, `scheduled_date`, `scheduled_start`, `scheduled_end`), subject write permissions.
+- **Unresolved Constraints**: Any unsupported constraint extracted from user text (e.g. `recurrence`, `conditional_weather`, `flexibility_window`) is captured in `unresolved_constraints` (`constraint_type`, `raw_expression`, `reason`) rather than being dropped or coerced into invalid schedule fields.
+
+### 5.5 Rich Interpretation Context Envelope
+Interpretation requests provide a structured context envelope supporting multi-turn drafts:
+- `original_request_text`: Raw original user request.
+- `accumulated_draft`: Partially validated draft from prior turns (`PartialDraftActivity`).
+- `pending_question`: Previous clarification question asked by the assistant.
+- `unresolved_fields`: List of fields that still require user input.
+- `previous_assistant_message`: Prior conversational response from the assistant.
+- `recent_turns`: Bounded window of recent turns (`ConversationTurnSummary` with `turn_id`, `role`, `text`).
+

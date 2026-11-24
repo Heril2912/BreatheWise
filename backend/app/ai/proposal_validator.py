@@ -51,6 +51,7 @@ from app.modules.planner.schemas import (
     ManualUpdateActivityRequest,
     SubjectTypeEnum,
 )
+from app.ai.schemas import ScheduleTypeEnum
 from app.modules.planner.service import ActivityService
 
 
@@ -98,6 +99,7 @@ class ProposalValidationService:
                         )
                     )
             return AssistantClarifyResponse(
+                assistant_message=outcome.assistant_message or outcome.question,
                 question=outcome.question,
                 candidate_activities=cand_summaries,
             )
@@ -105,6 +107,7 @@ class ProposalValidationService:
         # 2. Handle No Action
         if isinstance(outcome, RawNoActionDecision):
             return AssistantNoActionResponse(
+                assistant_message=outcome.assistant_message or outcome.reason,
                 reason=outcome.reason,
             )
 
@@ -116,6 +119,7 @@ class ProposalValidationService:
                 actor_id=actor.id,
                 query_op=outcome.query_operation,
                 request_date=request_date,
+                assistant_message=outcome.assistant_message,
             )
 
         # 4. Handle Propose
@@ -134,6 +138,7 @@ class ProposalValidationService:
                     household_id=household_id,
                     actor=actor,
                     op=raw_op,
+                    assistant_message=outcome.assistant_message,
                 )
 
             elif isinstance(raw_op, RawProposedUpdateActivity):
@@ -143,6 +148,7 @@ class ProposalValidationService:
                     actor=actor,
                     op=raw_op,
                     candidate_versions=candidate_versions,
+                    assistant_message=outcome.assistant_message,
                 )
 
             elif isinstance(raw_op, RawProposedQueryActivities):
@@ -152,6 +158,7 @@ class ProposalValidationService:
                     actor_id=actor.id,
                     query_op=raw_op,
                     request_date=request_date,
+                    assistant_message=outcome.assistant_message,
                 )
 
         return AssistantErrorResponse(
@@ -166,6 +173,7 @@ class ProposalValidationService:
         household_id: uuid.UUID,
         actor: User,
         op: RawProposedCreateActivity,
+        assistant_message: str | None = None,
     ) -> AssistantInterpretationResponse:
         # Validate creation fields using existing ManualCreateActivityRequest schema
         try:
@@ -209,14 +217,18 @@ class ProposalValidationService:
             subject_type=val_req.subject_type,
             subject_user_id=subject_user_id,
             subject_child_id=subject_child_id,
+            schedule_type=op.schedule_type,
             scheduled_date=val_req.scheduled_date,
             scheduled_start=val_req.scheduled_start,
             scheduled_end=val_req.scheduled_end,
+            duration_minutes=op.duration_minutes,
+            unresolved_constraints=op.unresolved_constraints,
             raw_time_expression=op.raw_time_expression,
             evidence=op.evidence,
         )
 
         return ProposalPreviewResult(
+            assistant_message=assistant_message,
             operation=preview_op,
         )
 
@@ -228,6 +240,7 @@ class ProposalValidationService:
         actor: User,
         op: RawProposedUpdateActivity,
         candidate_versions: dict[uuid.UUID, int],
+        assistant_message: str | None = None,
     ) -> AssistantInterpretationResponse:
         # Re-fetch target activity freshly from DB with lock or fresh read
         current_act = db.execute(
@@ -353,11 +366,15 @@ class ProposalValidationService:
             before_state=before_state,
             proposed_changes=proposed_changes,
             clear_fields=val_update.clear_fields,
+            schedule_type=op.schedule_type,
+            duration_minutes=op.duration_minutes,
+            unresolved_constraints=op.unresolved_constraints,
             raw_time_expression=op.raw_time_expression,
             evidence=op.evidence,
         )
 
         return ProposalPreviewResult(
+            assistant_message=assistant_message,
             operation=preview_op,
         )
 
@@ -369,6 +386,7 @@ class ProposalValidationService:
         actor_id: uuid.UUID,
         query_op: RawProposedQueryActivities,
         request_date: date,
+        assistant_message: str | None = None,
     ) -> AssistantInterpretationResponse:
         # Execute query via ActivityService.list_activities
         target_date = query_op.target_date or request_date
@@ -409,6 +427,7 @@ class ProposalValidationService:
             notice = f"Showing first {len(matches)} of {total_count} matching activities."
 
         return AssistantQueryResponse(
+            assistant_message=assistant_message,
             query_text=query_op.query_text,
             matching_activities=matches,
             total_matches=total_count,
