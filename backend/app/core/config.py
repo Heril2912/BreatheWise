@@ -75,6 +75,20 @@ class Settings(BaseSettings):
     RETENTION_CLEANUP_BATCH_SIZE: int = 50
     RETENTION_CLEANUP_MAX_TOTAL: int = 500
 
+    # Whisper Local Speech-to-Text Configuration (Phase 4A.2)
+    WHISPER_ENABLED: bool = True
+    WHISPER_BASE_URL: str = "http://127.0.0.1:8178"
+    WHISPER_CONNECT_TIMEOUT_SECONDS: float = 3.0
+    WHISPER_INFERENCE_TIMEOUT_SECONDS: float = 15.0
+    WHISPER_TOTAL_TIMEOUT_SECONDS: float = 18.0
+    WHISPER_MAX_UPLOAD_BYTES: int = 10 * 1024 * 1024  # 10 MB max upload
+    WHISPER_MAX_AUDIO_DURATION_SECONDS: float = 120.0  # 2 minutes max
+    WHISPER_CONVERSION_TIMEOUT_SECONDS: float = 10.0
+    WHISPER_MAX_CONCURRENT_REQUESTS: int = 1
+    WHISPER_MAX_QUEUE_WAIT_SECONDS: float = 5.0
+    WHISPER_TEMP_DIR: str = ".local-ai/tmp/stt"
+    WHISPER_CLEANUP_STALE_MINUTES: int = 60
+
     @model_validator(mode="after")
     def check_production_safety(self) -> Settings:
         if self.APP_ENV == "production":

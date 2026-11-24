@@ -24,6 +24,7 @@ import {
   type ProgressListResponse,
 } from '../../api/assistant'
 import { ApiError } from '../../api/client'
+import { VoiceRecordingSection } from './voice/VoiceRecordingSection'
 import './TypedAssistantSection.css'
 
 interface TypedAssistantSectionProps {
@@ -561,6 +562,12 @@ export function TypedAssistantSection({
           </div>
         </div>
       )}
+
+      {/* Voice Recording Interface (Phase 4A.3) */}
+      <VoiceRecordingSection
+        householdId={householdId}
+        isAssistantBusy={isLoading || isApplying || isRejecting}
+      />
 
       {/* Prompt Form */}
       <form onSubmit={handleSubmitPrompt} className="assistant-input-form">

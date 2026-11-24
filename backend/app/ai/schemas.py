@@ -779,4 +779,42 @@ class ConversationFocusSelectPayload(BaseModel):
     expected_revision: int = Field(..., ge=1, description="Expected conversation revision")
 
 
+# ---------------------------------------------------------------------------
+# Voice & Audio Transcription Contracts (Phase 4A.2)
+# ---------------------------------------------------------------------------
+
+
+class TranscriptionOutcomeEnum(str, Enum):
+    SUCCESS = "success"
+    NO_SPEECH = "no_speech"
+
+
+class AudioSegmentDiagnostic(BaseModel):
+    """Optional segment timing/diagnostic, only populated when actually supplied by provider."""
+    model_config = ConfigDict(extra="forbid")
+    start_second: float | None = None
+    end_second: float | None = None
+    text: str | None = None
+
+
+class TranscriptResult(BaseModel):
+    """
+    Internal strict transcription result returned by the backend speech service.
+    
+    Distinguishes 'finalized recognized text' from 'user-reviewed transcript'.
+    No text is automatically accepted, interpreted, or saved as conversation turns or activities.
+    """
+    model_config = ConfigDict(extra="forbid")
+    request_id: str = Field(..., description="Correlating request identifier")
+    text: str = Field(..., description="Finalized recognized text; stripped of whitespace")
+    outcome: TranscriptionOutcomeEnum = Field(..., description="Explicit success or no_speech outcome")
+    language: str = Field(default="en", description="Detected or configured audio language")
+    audio_duration_seconds: float = Field(..., ge=0.0, description="Measured input audio duration in seconds")
+    segments: list[AudioSegmentDiagnostic] | None = Field(
+        default=None,
+        description="Optional segment timings and diagnostics when provided by Whisper",
+    )
+
+
+
 

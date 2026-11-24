@@ -586,3 +586,46 @@ export async function manualReopenActivity(
     }
   )
 }
+
+// ---------------------------------------------------------------------------
+// Voice & Speech Transcription Contracts (Phase 4A.2 & 4A.3)
+// ---------------------------------------------------------------------------
+
+export type TranscriptionOutcome = 'success' | 'no_speech'
+
+export interface AudioSegmentDiagnostic {
+  start_second?: number | null
+  end_second?: number | null
+  text?: string | null
+}
+
+export interface TranscriptResult {
+  request_id: string
+  text: string
+  outcome: TranscriptionOutcome
+  language: string
+  audio_duration_seconds: number
+  segments?: AudioSegmentDiagnostic[] | null
+}
+
+export const TRANSCRIPTION_TIMEOUT_MS = 25000 // 25s timeout for audio conversion + Whisper
+
+export async function transcribeAudio(
+  householdId: string,
+  audioBlob: Blob,
+  filename = 'recording.webm',
+  signal?: AbortSignal
+): Promise<TranscriptResult> {
+  const formData = new FormData()
+  formData.append('file', audioBlob, filename)
+
+  return apiClient<TranscriptResult>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/assistant/transcribe`,
+    {
+      method: 'POST',
+      body: formData,
+      timeoutMs: TRANSCRIPTION_TIMEOUT_MS,
+      signal,
+    }
+  )
+}

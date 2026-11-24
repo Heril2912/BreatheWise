@@ -20,11 +20,22 @@ import uuid
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.candidate_retrieval import CandidateRetrievalService
-from sqlalchemy import select
+from app.ai.exceptions import (
+    AudioConversionTimeoutError,
+    AudioCorruptError,
+    AudioDurationExceededError,
+    AudioPayloadTooLargeError,
+    SpeechProviderBusyError,
+    SpeechProviderResponseError,
+    SpeechProviderTimeoutError,
+    SpeechProviderUnavailableError,
+    UnsupportedAudioFormatError,
+)
 from app.ai.models import (
     AssistantClarification,
     AssistantProposal,
@@ -33,9 +44,6 @@ from app.ai.models import (
     utc_now,
 )
 from app.ai.proposal_validator import ProposalValidationService
-from app.ai.workflow_service import WorkflowService
-from app.core.config import settings
-from app.modules.planner.schemas import ActivityStatusEnum, SubjectTypeEnum
 from app.ai.schemas import (
     ApplyProposalPayload,
     AssistantClarifyResponse,
@@ -60,13 +68,18 @@ from app.ai.schemas import (
     ProposalRejectResponse,
     RejectProposalPayload,
     SupportedOperationEnum,
+    TranscriptResult,
     UpdateActivityPreview,
 )
 from app.ai.service import InterpretationService
+from app.ai.voice_service import VoiceTranscriptionService
+from app.ai.workflow_service import WorkflowService
+from app.core.config import settings
 from app.core.database import get_db
 from app.modules.identity.models import Session as DbSession
 from app.modules.identity.models import User
 from app.modules.identity.router import get_current_user_and_session, verify_csrf
+from app.modules.planner.schemas import ActivityStatusEnum, SubjectTypeEnum
 from app.modules.planner.service import ActivityService
 
 logger = logging.getLogger(__name__)
@@ -117,7 +130,7 @@ async def interpret_user_request(
     try:
         ZoneInfo(payload.timezone)
         tz_name = payload.timezone
-    except (ZoneInfoNotFoundError, ValueError):
+    except ZoneInfoNotFoundError, ValueError:
         # Fall back to UTC if invalid timezone supplied
         tz_name = "UTC"
 
@@ -137,6 +150,7 @@ async def interpret_user_request(
 
     # 4. Prepare context envelope with conversation focus and recent turns
     from app.ai.conversation_service import ConversationService
+
     active_conv = ConversationService.get_or_create_active_conversation(
         db=db,
         household_id=household_id,
@@ -152,8 +166,13 @@ async def interpret_user_request(
     )
 
     # If focus exists and candidates list doesn't include it, ensure candidate_versions has it
-    if validated_focus and validated_focus.activity_id not in retrieval_result.candidate_versions:
-        retrieval_result.candidate_versions[validated_focus.activity_id] = validated_focus.observed_version
+    if (
+        validated_focus
+        and validated_focus.activity_id not in retrieval_result.candidate_versions
+    ):
+        retrieval_result.candidate_versions[validated_focus.activity_id] = (
+            validated_focus.observed_version
+        )
 
     # Map recent conversation turns into summary turns for context
     recent_turn_summaries: list[ConversationTurnSummary] = []
@@ -235,6 +254,7 @@ async def interpret_user_request(
     # Phase 3B.1: Record user turn and assistant response turn in active conversation
     try:
         from app.ai.conversation_service import ConversationService
+
         conv = ConversationService.get_or_create_active_conversation(
             db=db,
             household_id=household_id,
@@ -328,11 +348,21 @@ def get_assistant_workflow(
                 description=pc.get("description"),
                 location=pc.get("location"),
                 subject_type=SubjectTypeEnum(pc.get("subject_type", "adult")),
-                subject_user_id=uuid.UUID(pc["subject_user_id"]) if pc.get("subject_user_id") else None,
-                subject_child_id=uuid.UUID(pc["subject_child_id"]) if pc.get("subject_child_id") else None,
-                scheduled_date=datetime.fromisoformat(pc["scheduled_date"]).date() if pc.get("scheduled_date") else None,
-                scheduled_start=datetime.fromisoformat(pc["scheduled_start"]) if pc.get("scheduled_start") else None,
-                scheduled_end=datetime.fromisoformat(pc["scheduled_end"]) if pc.get("scheduled_end") else None,
+                subject_user_id=uuid.UUID(pc["subject_user_id"])
+                if pc.get("subject_user_id")
+                else None,
+                subject_child_id=uuid.UUID(pc["subject_child_id"])
+                if pc.get("subject_child_id")
+                else None,
+                scheduled_date=datetime.fromisoformat(pc["scheduled_date"]).date()
+                if pc.get("scheduled_date")
+                else None,
+                scheduled_start=datetime.fromisoformat(pc["scheduled_start"])
+                if pc.get("scheduled_start")
+                else None,
+                scheduled_end=datetime.fromisoformat(pc["scheduled_end"])
+                if pc.get("scheduled_end")
+                else None,
                 raw_time_expression=active_prop.raw_time_expression,
                 evidence=active_prop.evidence or [],
             )
@@ -493,20 +523,24 @@ async def reply_to_clarification(
             text=clar.question,
         ),
         ConversationTurnSummary(
-            turn_id=f"turn-user-{clar.turn_number+1}",
+            turn_id=f"turn-user-{clar.turn_number + 1}",
             role="user",
             text=payload.reply_text,
         ),
     ]
 
-    active_prop = db.execute(
-        select(AssistantProposal)
-        .where(
-            AssistantProposal.workflow_id == wf.id,
-            AssistantProposal.status == AssistantProposalState.PENDING.value,
+    active_prop = (
+        db.execute(
+            select(AssistantProposal)
+            .where(
+                AssistantProposal.workflow_id == wf.id,
+                AssistantProposal.status == AssistantProposalState.PENDING.value,
+            )
+            .order_by(AssistantProposal.created_at.desc())
         )
-        .order_by(AssistantProposal.created_at.desc())
-    ).scalars().first()
+        .scalars()
+        .first()
+    )
 
     if active_prop:
         pc = active_prop.proposed_changes
@@ -516,9 +550,15 @@ async def reply_to_clarification(
             title=pc.get("title"),
             description=pc.get("description"),
             location=pc.get("location"),
-            scheduled_date=datetime.fromisoformat(pc["scheduled_date"]).date() if pc.get("scheduled_date") else None,
-            scheduled_start=datetime.fromisoformat(pc["scheduled_start"]) if pc.get("scheduled_start") else None,
-            scheduled_end=datetime.fromisoformat(pc["scheduled_end"]) if pc.get("scheduled_end") else None,
+            scheduled_date=datetime.fromisoformat(pc["scheduled_date"]).date()
+            if pc.get("scheduled_date")
+            else None,
+            scheduled_start=datetime.fromisoformat(pc["scheduled_start"])
+            if pc.get("scheduled_start")
+            else None,
+            scheduled_end=datetime.fromisoformat(pc["scheduled_end"])
+            if pc.get("scheduled_end")
+            else None,
             raw_time_expression=active_prop.raw_time_expression,
         )
     else:
@@ -534,6 +574,7 @@ async def reply_to_clarification(
     )
     # Fetch active conversation focus if present
     from app.ai.conversation_service import ConversationService
+
     active_conv = ConversationService.get_or_create_active_conversation(
         db=db,
         household_id=household_id,
@@ -547,8 +588,13 @@ async def reply_to_clarification(
         actor_id=actor.id,
         now=now,
     )
-    if validated_focus and validated_focus.activity_id not in retrieval_result.candidate_versions:
-        retrieval_result.candidate_versions[validated_focus.activity_id] = validated_focus.observed_version
+    if (
+        validated_focus
+        and validated_focus.activity_id not in retrieval_result.candidate_versions
+    ):
+        retrieval_result.candidate_versions[validated_focus.activity_id] = (
+            validated_focus.observed_version
+        )
 
     context = InterpretationContextEnvelope(
         user_text=payload.reply_text,
@@ -625,6 +671,7 @@ async def reply_to_clarification(
     # Phase 3B.1: Record conversation turns for clarification reply
     try:
         from app.ai.conversation_service import ConversationService
+
         conv = ConversationService.get_or_create_active_conversation(
             db=db,
             household_id=household_id,
@@ -746,6 +793,7 @@ def get_current_conversation(
     ActivityService.verify_active_membership(db, household_id, actor.id)
 
     from app.ai.conversation_service import ConversationService
+
     conv = ConversationService.get_or_create_active_conversation(
         db=db,
         household_id=household_id,
@@ -783,6 +831,7 @@ def reset_conversation(
     ActivityService.verify_active_membership(db, household_id, actor.id)
 
     from app.ai.conversation_service import ConversationService
+
     result = ConversationService.reset_conversation(
         db=db,
         household_id=household_id,
@@ -833,7 +882,11 @@ def set_explicit_conversation_focus(
         )
 
     act = db.get(Activity, payload.activity_id)
-    if not act or act.household_id != household_id or act.status == ActivityStatusEnum.CANCELLED.value:
+    if (
+        not act
+        or act.household_id != household_id
+        or act.status == ActivityStatusEnum.CANCELLED.value
+    ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Activity not found or is cancelled.",
@@ -859,3 +912,112 @@ def set_explicit_conversation_focus(
         actor_id=actor.id,
         conversation_id=conv.id,
     )
+
+
+# ---------------------------------------------------------------------------
+# Speech Transcription Endpoint (Phase 4A.2)
+# ---------------------------------------------------------------------------
+
+_voice_service: VoiceTranscriptionService | None = None
+
+
+def get_voice_service() -> VoiceTranscriptionService:
+    global _voice_service
+    if _voice_service is None:
+        from app.ai.voice_service import VoiceTranscriptionService
+
+        _voice_service = VoiceTranscriptionService()
+    return _voice_service
+
+
+@router.post(
+    "/transcribe",
+    response_model=TranscriptResult,
+    status_code=status.HTTP_200_OK,
+)
+async def transcribe_audio(
+    household_id: uuid.UUID,
+    file: UploadFile = File(...),
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+    voice_service: VoiceTranscriptionService = Depends(get_voice_service),
+) -> TranscriptResult:
+    """
+    Transcribe a single bounded audio upload using private local Whisper service.
+
+    Guarantees:
+    - Authenticated session required.
+    - CSRF and origin validation required.
+    - Active household membership required.
+    - One bounded audio upload (size and duration capped).
+    - Temporary files strictly isolated and cleaned up.
+    - Does NOT mutate or persist activities, conversation turns, or proposals.
+    """
+    actor, _ = auth
+
+    # 1. Authorize active household membership
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    # 2. Correlate request
+    request_id = uuid.uuid4().hex
+
+    try:
+        # Pass underlying spooled binary file to service
+        result = await voice_service.transcribe_audio_stream(
+            file_obj=file.file,
+            declared_content_type=file.content_type,
+            request_id=request_id,
+        )
+        return result
+    except AudioPayloadTooLargeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except AudioDurationExceededError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except UnsupportedAudioFormatError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except AudioCorruptError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except AudioConversionTimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except SpeechProviderBusyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except SpeechProviderTimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except SpeechProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except SpeechProviderResponseError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    finally:
+        # Guarantee closure and cleanup of Starlette UploadFile / SpooledTemporaryFile
+        try:
+            await file.close()
+        except Exception:
+            pass

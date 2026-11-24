@@ -16,6 +16,7 @@ export class ApiError extends Error {
   public isTimeout: boolean
   public isAborted: boolean
   public detail?: string | string[]
+  public code?: string
 
   constructor(message: string, options: {
     status?: number
@@ -23,6 +24,7 @@ export class ApiError extends Error {
     isTimeout?: boolean
     isAborted?: boolean
     detail?: string | string[]
+    code?: string
   } = {}) {
     super(message)
     this.name = 'ApiError'
@@ -31,6 +33,7 @@ export class ApiError extends Error {
     this.isTimeout = options.isTimeout || false
     this.isAborted = options.isAborted || false
     this.detail = options.detail
+    this.code = options.code
   }
 }
 
@@ -108,18 +111,28 @@ export async function apiClient<T>(
     if (!response.ok) {
       let errorMessage = 'An unexpected error occurred.'
       let errorDetail: string | string[] | undefined
+      let errorCode: string | undefined
       try {
         const errorData = await response.json()
         if (errorData.detail) {
-          errorDetail = errorData.detail
           if (typeof errorData.detail === 'string') {
             errorMessage = errorData.detail
+            errorDetail = errorData.detail
           } else if (Array.isArray(errorData.detail)) {
+            errorDetail = errorData.detail
             errorMessage =
               errorData.detail
                 .map((d: { msg?: string }) => d.msg)
                 .filter(Boolean)
                 .join(' ') || errorMessage
+          } else if (typeof errorData.detail === 'object' && errorData.detail !== null) {
+            if (errorData.detail.message) {
+              errorMessage = errorData.detail.message
+            }
+            if (errorData.detail.code) {
+              errorCode = errorData.detail.code
+            }
+            errorDetail = errorData.detail.message || JSON.stringify(errorData.detail)
           }
         }
       } catch {
@@ -129,6 +142,7 @@ export async function apiClient<T>(
       throw new ApiError(errorMessage, {
         status: response.status,
         detail: errorDetail,
+        code: errorCode,
       })
     }
 

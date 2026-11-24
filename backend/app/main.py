@@ -6,12 +6,17 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.ai.audio import cleanup_stale_temp_dirs
+from app.ai.router import router as assistant_router
 from app.core.config import settings
 from app.core.database import engine
-from app.ai.router import router as assistant_router
 from app.modules.households.router import router as household_router
 from app.modules.identity.router import router as auth_router
-from app.modules.planner.retention_worker import start_retention_worker, stop_retention_worker
+from app.ai.audio import cleanup_stale_temp_dirs
+from app.modules.planner.retention_worker import (
+    start_retention_worker,
+    stop_retention_worker,
+)
 from app.modules.planner.router import router as planner_router
 
 
@@ -19,6 +24,29 @@ from app.modules.planner.router import router as planner_router
 async def lifespan(app: FastAPI):
     # Startup: Launch non-blocking background retention cleanup worker
     start_retention_worker()
+    # Startup: Bounded recovery/cleanup of stale transcription temp directories
+    try:
+        cleaned_dirs = cleanup_stale_temp_dirs()
+        if cleaned_dirs > 0:
+            import logging
+
+            logging.getLogger(__name__).info(
+                "Cleaned %d stale transcription temp dirs", cleaned_dirs
+            )
+    except Exception as exc:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "Stale transcription temp cleanup error on startup: %s", exc
+        )
+    try:
+        cleaned_dirs = cleanup_stale_temp_dirs()
+        if cleaned_dirs > 0:
+            import logging
+            logging.getLogger(__name__).info("Cleaned %d stale transcription temp dirs", cleaned_dirs)
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("Stale transcription temp cleanup error on startup: %s", exc)
     try:
         yield
     finally:
