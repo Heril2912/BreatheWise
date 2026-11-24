@@ -590,20 +590,43 @@ class WorkflowService:
 
         # 3. Check idempotency: If already applied, replay committed result
         if prop.status == AssistantProposalState.APPLIED.value:
+            # Check if associated activity was purged under retention policy
             if not prop.applied_activity_id:
-                raise HTTPException(
-                    status_code=409, detail="Proposal recorded as applied but activity ID missing."
+                # Tombstone state: activity was purged under retention policy
+                return ProposalApplyResponse(
+                    proposal_id=prop.id,
+                    workflow_id=wf.id,
+                    activity_id=None,
+                    is_replayed=True,
+                    is_purged=True,
+                    applied_at=prop.applied_at or prop.updated_at,
+                    message="Proposal was previously applied, but the activity was purged under the 30-day retention policy.",
                 )
+
             applied_act = db.get(Activity, prop.applied_activity_id)
-            if not applied_act or not ActivityService.can_view_activity(db, applied_act, actor.id):
+            if not applied_act or (applied_act.purge_eligible_at and ensure_utc(applied_act.purge_eligible_at) <= utc_now()):
+                # Activity is gone or has reached its retention deadline
+                return ProposalApplyResponse(
+                    proposal_id=prop.id,
+                    workflow_id=wf.id,
+                    activity_id=None,
+                    is_replayed=True,
+                    is_purged=True,
+                    applied_at=prop.applied_at or prop.updated_at,
+                    message="Proposal was previously applied, but the activity was purged under the 30-day retention policy.",
+                )
+
+            if not ActivityService.can_view_activity(db, applied_act, actor.id):
                 raise HTTPException(
                     status_code=404, detail="Associated activity no longer accessible."
                 )
+
             return ProposalApplyResponse(
                 proposal_id=prop.id,
                 workflow_id=wf.id,
                 activity_id=applied_act.id,
                 is_replayed=True,
+                is_purged=False,
                 applied_at=prop.applied_at or prop.updated_at,
                 message="Proposal was already applied. Replaying committed outcome.",
             )

@@ -217,10 +217,10 @@ class ActivityIdempotency(Base):
     operation: Mapped[str] = mapped_column(String(64), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
     payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    activity_id: Mapped[uuid.UUID] = mapped_column(
+    activity_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("activities.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("activities.id", ondelete="SET NULL"),
+        nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False

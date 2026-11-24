@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -73,8 +73,29 @@ class CandidateRetrievalService:
         # Verify active membership
         ActivityService.verify_active_membership(db, household_id, actor_id)
 
-        # Base query scoped to household and active/planned activities (exclude cancelled/completed unless specifically queried)
+        # Base query scoped to household
         stmt = select(Activity).where(Activity.household_id == household_id)
+
+        # Exclude purge-eligible activities immediately from candidate retrieval
+        now_utc = datetime.now(UTC)
+        stmt = stmt.where(
+            (Activity.purge_eligible_at.is_(None)) | (Activity.purge_eligible_at > now_utc)
+        )
+
+        # Check if the user text specifically mentions reopening, past, history, or completed activities
+        lower_text = user_text.lower()
+        specifically_queries_completed = any(
+            w in lower_text
+            for w in ("reopen", "uncomplete", "completed", "history", "finished", "done", "progress")
+        )
+        if not specifically_queries_completed:
+            # Exclude completed and cancelled records from ordinary active scheduling candidates
+            stmt = stmt.where(
+                Activity.status.notin_([ActivityStatus.COMPLETED.value, ActivityStatus.CANCELLED.value])
+            )
+        else:
+            # Exclude cancelled records
+            stmt = stmt.where(Activity.status != ActivityStatus.CANCELLED.value)
 
         # Check for search tokens
         tokens = cls.extract_search_tokens(user_text)

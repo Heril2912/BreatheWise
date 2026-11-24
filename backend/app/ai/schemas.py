@@ -687,10 +687,14 @@ class ProposalApplyResponse(BaseModel):
     result_kind: Literal["proposal_applied"] = "proposal_applied"
     proposal_id: uuid.UUID
     workflow_id: uuid.UUID
-    activity_id: uuid.UUID
+    activity_id: uuid.UUID | None = None
     is_replayed: bool = Field(
         default=False,
         description="True if returning existing committed result from an earlier identical application",
+    )
+    is_purged: bool = Field(
+        default=False,
+        description="True if the associated activity was purged under retention policy",
     )
     applied_at: datetime
     message: str = "Proposal successfully applied and activity committed."

@@ -227,7 +227,20 @@ class ActivityService:
                     select(Activity).where(Activity.id == existing_idem.activity_id)
                 ).scalar_one_or_none()
                 if existing_activity:
+                    # If existing activity is expired/purge-eligible, report that the resource has expired
+                    pe = ensure_utc(existing_activity.purge_eligible_at)
+                    if pe and pe <= utc_now():
+                        raise HTTPException(
+                            status_code=status.HTTP_410_GONE,
+                            detail="Operation was previously applied, but the resulting activity was purged under retention policy.",
+                        )
                     return existing_activity, True
+                else:
+                    # Tombstone: record exists in idempotency table, but activity was physically purged
+                    raise HTTPException(
+                        status_code=status.HTTP_410_GONE,
+                        detail="Operation was previously applied, but the resulting activity was purged under retention policy.",
+                    )
 
         activity = Activity(
             household_id=household_id,
@@ -304,6 +317,14 @@ class ActivityService:
                 detail="Activity not found or access denied.",
             )
 
+        # Immediate Expiry Exclusion: Purge-eligible activities cannot be retrieved in ordinary flows
+        pe = ensure_utc(activity.purge_eligible_at)
+        if pe and pe <= utc_now():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Activity not found or access denied.",
+            )
+
         if not cls.can_view_activity(db, activity, actor_id):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -325,12 +346,21 @@ class ActivityService:
         Filters scope in SQL as much as possible, applying visibility boundaries.
         """
         cls.verify_active_membership(db, household_id, actor_id)
+        now_utc = utc_now()
 
         # Base query scoped to household
         stmt = select(Activity).where(Activity.household_id == household_id)
 
+        # Immediate Expiry Exclusion: Purge-eligible records are ALWAYS excluded from product visibility
+        stmt = stmt.where(
+            (Activity.purge_eligible_at.is_(None)) | (Activity.purge_eligible_at > now_utc)
+        )
+
+        # Archive Visibility: If status not explicitly requested, exclude completed unless include_archived is True
         if query.status is not None:
             stmt = stmt.where(Activity.status == query.status.value)
+        elif not query.include_archived:
+            stmt = stmt.where(Activity.status != ActivityStatus.COMPLETED.value)
 
         if query.subject_type is not None:
             stmt = stmt.where(Activity.subject_type == query.subject_type.value)
@@ -393,6 +423,14 @@ class ActivityService:
         ).scalar_one_or_none()
 
         if not activity:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Activity not found or access denied.",
+            )
+
+        # Immediate Expiry Exclusion
+        pe = ensure_utc(activity.purge_eligible_at)
+        if pe and pe <= utc_now():
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Activity not found or access denied.",

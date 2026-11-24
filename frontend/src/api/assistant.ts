@@ -241,6 +241,8 @@ export interface SavedActivity {
   scheduled_start?: string | null
   scheduled_end?: string | null
   version: number
+  completed_at?: string | null
+  purge_eligible_at?: string | null
   created_at: string
   updated_at: string
 }
@@ -344,12 +346,36 @@ export async function rejectProposal(
 
 export async function listHouseholdActivities(
   householdId: string,
+  includeArchived: boolean = false,
   signal?: AbortSignal
 ): Promise<ListActivitiesResponse> {
+  const query = includeArchived ? '?limit=50&include_archived=true' : '?limit=50'
   return apiClient<ListActivitiesResponse>(
-    `/api/v1/households/${encodeURIComponent(householdId)}/activities?limit=50`,
+    `/api/v1/households/${encodeURIComponent(householdId)}/activities${query}`,
     {
       method: 'GET',
+      signal,
+    }
+  )
+}
+
+export async function reopenActivity(
+  householdId: string,
+  activityId: string,
+  expectedVersion: number,
+  targetStatus: 'planned' | 'in_progress' = 'in_progress',
+  reason?: string,
+  signal?: AbortSignal
+): Promise<SavedActivity> {
+  return apiClient<SavedActivity>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/activities/${encodeURIComponent(activityId)}/reopen`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        expected_version: expectedVersion,
+        target_status: targetStatus,
+        reason,
+      }),
       signal,
     }
   )

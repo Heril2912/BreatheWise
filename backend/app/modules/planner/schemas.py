@@ -318,6 +318,10 @@ class ActivityListQuery(BaseModel):
     subject_type: SubjectTypeEnum | None = None
     subject_id: uuid.UUID | None = None  # user_id or child_id depending on subject_type
     status: ActivityStatusEnum | None = None
+    include_archived: bool = Field(
+        default=False,
+        description="Whether to include unexpired completed activities (archive view). Purge-eligible records are always excluded.",
+    )
     from_date: date | None = None
     to_date: date | None = None
     limit: int = Field(default=50, ge=1, le=100)

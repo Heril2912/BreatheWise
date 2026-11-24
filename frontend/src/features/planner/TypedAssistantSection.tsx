@@ -5,6 +5,7 @@ import {
   applyProposal,
   rejectProposal,
   listHouseholdActivities,
+  reopenActivity,
   manualCreateActivity,
   getCurrentConversation,
   resetConversation,
@@ -76,10 +77,12 @@ export function TypedAssistantSection({
     }
   }
 
-  // Activities inspection drawer
+  // Activities inspection drawer & archive mode (Phase 3D.2)
   const [showActivities, setShowActivities] = useState(false)
   const [activitiesList, setActivitiesList] = useState<SavedActivity[]>([])
   const [isLoadingActivities, setIsLoadingActivities] = useState(false)
+  const [activityViewMode, setActivityViewMode] = useState<'active' | 'archive'>('active')
+  const [reopeningActivityId, setReopeningActivityId] = useState<string | null>(null)
 
   // Progress inspection state
   const [inspectingActivityId, setInspectingActivityId] = useState<string | null>(null)
@@ -163,11 +166,12 @@ export function TypedAssistantSection({
     }
   }
 
-  // Load activities list
+  // Load activities list (supports Active vs Archive view)
   const refreshActivities = useCallback(async () => {
     setIsLoadingActivities(true)
     try {
-      const res = await listHouseholdActivities(householdId)
+      const isArchived = activityViewMode === 'archive'
+      const res = await listHouseholdActivities(householdId, isArchived)
       if (activeHouseholdIdRef.current === householdId) {
         setActivitiesList(res.activities)
       }
@@ -180,7 +184,31 @@ export function TypedAssistantSection({
         setIsLoadingActivities(false)
       }
     }
-  }, [householdId])
+  }, [householdId, activityViewMode])
+
+  useEffect(() => {
+    if (showActivities) {
+      refreshActivities()
+    }
+  }, [showActivities, activityViewMode, refreshActivities])
+
+  // Direct manual Reopen handler for archived activities
+  const handleReopenArchivedActivity = async (act: SavedActivity) => {
+    setReopeningActivityId(act.id)
+    setGeneralError(null)
+    try {
+      await reopenActivity(householdId, act.id, act.version, 'in_progress', 'Reopened from archive view')
+      await refreshActivities()
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setGeneralError(err.message || 'Failed to reopen archived activity.')
+      } else {
+        setGeneralError('An unexpected error occurred while reopening.')
+      }
+    } finally {
+      setReopeningActivityId(null)
+    }
+  }
 
   // Submit typed natural-language request
   const handleSubmitPrompt = async (e: FormEvent) => {
@@ -814,10 +842,43 @@ export function TypedAssistantSection({
       {/* Activities Inspector Drawer */}
       {showActivities && (
         <div className="saved-activities-drawer">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600 }}>
-              Household Activities ({activitiesList.length})
-            </h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+              <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600 }}>
+                {activityViewMode === 'active' ? 'Active Activities' : 'Completed Archive'} ({activitiesList.length})
+              </h3>
+              <div style={{ display: 'inline-flex', borderRadius: 4, overflow: 'hidden', border: '1px solid var(--color-warm-border)' }}>
+                <button
+                  type="button"
+                  style={{
+                    padding: '0.2rem 0.5rem',
+                    fontSize: '0.75rem',
+                    background: activityViewMode === 'active' ? '#e2ede8' : 'transparent',
+                    fontWeight: activityViewMode === 'active' ? 600 : 400,
+                    border: 'none',
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => setActivityViewMode('active')}
+                >
+                  Active
+                </button>
+                <button
+                  type="button"
+                  style={{
+                    padding: '0.2rem 0.5rem',
+                    fontSize: '0.75rem',
+                    background: activityViewMode === 'archive' ? '#e2ede8' : 'transparent',
+                    fontWeight: activityViewMode === 'archive' ? 600 : 400,
+                    border: 'none',
+                    borderLeft: '1px solid var(--color-warm-border)',
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => setActivityViewMode('archive')}
+                >
+                  Archive (30d)
+                </button>
+              </div>
+            </div>
             <button
               type="button"
               className="assistant-btn-secondary"
@@ -828,16 +889,27 @@ export function TypedAssistantSection({
             </button>
           </div>
 
-          <div className="activities-grid">
+          {activityViewMode === 'archive' && (
+            <div style={{ marginTop: '0.5rem', padding: '0.4rem 0.6rem', fontSize: '0.75rem', color: 'var(--color-ink-muted)', background: 'var(--color-warm-muted)', borderRadius: 4 }}>
+              ℹ️ <strong>30-Day Retention Policy:</strong> Completed activities remain eligible to reopen for 30 days following completion. Expired records are automatically removed.
+            </div>
+          )}
+
+          <div className="activities-grid" style={{ marginTop: '0.75rem' }}>
             {activitiesList.length === 0 ? (
               <p style={{ fontSize: '0.8125rem', color: 'var(--color-ink-muted)', fontStyle: 'italic' }}>
-                No activities currently saved in this household.
+                {activityViewMode === 'active'
+                  ? 'No active activities currently saved in this household.'
+                  : 'No archived completed activities available to reopen.'}
               </p>
             ) : (
               activitiesList.map((act) => (
                 <div key={act.id} className="activity-row-item">
                   <div>
                     <strong>{act.title}</strong>
+                    <span style={{ fontSize: '0.75rem', marginLeft: '0.5rem', color: act.status === 'completed' ? '#166534' : 'inherit', fontWeight: act.status === 'completed' ? 600 : 400 }}>
+                      [{act.status}]
+                    </span>
                     {act.description && (
                       <div style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
                         {act.description}
@@ -846,6 +918,14 @@ export function TypedAssistantSection({
                     {act.location && (
                       <div style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
                         📍 {act.location}
+                      </div>
+                    )}
+                    {act.status === 'completed' && act.completed_at && (
+                      <div style={{ fontSize: '0.72rem', color: 'var(--color-ink-muted)', marginTop: '0.2rem' }}>
+                        Completed: {new Date(act.completed_at).toLocaleDateString()} {new Date(act.completed_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ({householdTimezone})
+                        {act.purge_eligible_at && (
+                          <span> &bull; Retention Expiry: {new Date(act.purge_eligible_at).toLocaleDateString()}</span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -861,6 +941,17 @@ export function TypedAssistantSection({
                     >
                       {inspectingActivityId === act.id ? 'Hide Progress' : 'Progress'}
                     </button>
+                    {activityViewMode === 'archive' && act.status === 'completed' && (
+                      <button
+                        type="button"
+                        className="assistant-btn-primary"
+                        style={{ fontSize: '0.75rem', padding: '0.2rem 0.5rem', marginLeft: '0.5rem' }}
+                        disabled={reopeningActivityId === act.id}
+                        onClick={() => handleReopenArchivedActivity(act)}
+                      >
+                        {reopeningActivityId === act.id ? 'Reopening...' : 'Reopen'}
+                      </button>
+                    )}
                     <div style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)', marginTop: '0.2rem' }}>
                       {act.scheduled_date
                         ? `Date: ${act.scheduled_date}`

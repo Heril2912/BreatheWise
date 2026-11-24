@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -9,9 +11,22 @@ from app.core.database import engine
 from app.ai.router import router as assistant_router
 from app.modules.households.router import router as household_router
 from app.modules.identity.router import router as auth_router
+from app.modules.planner.retention_worker import start_retention_worker, stop_retention_worker
 from app.modules.planner.router import router as planner_router
 
-app = FastAPI(title="BreatheWise API")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: Launch non-blocking background retention cleanup worker
+    start_retention_worker()
+    try:
+        yield
+    finally:
+        # Shutdown: Gracefully stop background worker
+        await stop_retention_worker()
+
+
+app = FastAPI(title="BreatheWise API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

@@ -146,6 +146,11 @@ class ProgressService:
                 existing_report = db.get(ActivityProgressReport, idem.activity_id)
                 if existing_report:
                     return existing_report, True
+                else:
+                    raise HTTPException(
+                        status_code=status.HTTP_410_GONE,
+                        detail="Operation was previously applied, but the progress report was purged under retention policy.",
+                    )
 
         # 2. Lock & Validate Activity
         activity = db.execute(
@@ -401,6 +406,13 @@ class ProgressService:
                 detail="Activity not found or access denied.",
             )
 
+        pe = ensure_utc(activity.purge_eligible_at)
+        if pe and pe <= utc_now():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Activity not found or access denied.",
+            )
+
         if not ActivityService.can_view_activity(db, activity, actor_id):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -582,6 +594,14 @@ class ProgressService:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Cannot reopen an activity with status '{activity.status}'. Only completed activities can be reopened.",
+            )
+
+        # Invariant: cannot reopen an activity that has reached or passed its purge eligibility deadline
+        pe = ensure_utc(activity.purge_eligible_at)
+        if pe and pe <= current_time:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Activity has reached its retention deadline and can no longer be reopened.",
             )
 
         if activity.version != req.expected_version:

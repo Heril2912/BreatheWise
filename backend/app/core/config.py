@@ -68,6 +68,13 @@ class Settings(BaseSettings):
     ASSISTANT_MAX_RECENT_TURNS: int = 6
     ASSISTANT_FOCUS_EXPIRY_SECONDS: int = 3600
 
+    # Retention & Safe Cleanup Scheduler (Phase 3D.2)
+    # Enables periodic background purge worker in local backend lifespan
+    RETENTION_CLEANUP_ENABLED: bool = True
+    RETENTION_CLEANUP_INTERVAL_SECONDS: int = 3600  # Run hourly by default
+    RETENTION_CLEANUP_BATCH_SIZE: int = 50
+    RETENTION_CLEANUP_MAX_TOTAL: int = 500
+
     @model_validator(mode="after")
     def check_production_safety(self) -> Settings:
         if self.APP_ENV == "production":

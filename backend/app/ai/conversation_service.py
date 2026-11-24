@@ -222,6 +222,14 @@ class ConversationService:
             db.flush()
             return None
 
+        # Deactivate focus if activity has reached purge eligibility deadline
+        pe = ensure_utc(act.purge_eligible_at)
+        if pe and pe <= current_time:
+            focus.is_active = False
+            focus.updated_at = current_time
+            db.flush()
+            return None
+
         # Verify access permission under current privacy & child guardianship
         if not ActivityService.can_view_activity(db, act, actor_id):
             focus.is_active = False
