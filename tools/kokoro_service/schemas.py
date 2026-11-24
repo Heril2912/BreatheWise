@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import re
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from tools.kokoro_service.config import settings
+try:
+    from kokoro_service.config import settings
+except ImportError:
+    from tools.kokoro_service.config import settings
 
 
 class SynthesizeRequest(BaseModel):

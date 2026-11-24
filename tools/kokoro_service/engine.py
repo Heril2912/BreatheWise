@@ -13,7 +13,10 @@ import wave
 from typing import Any, Tuple
 import numpy as np
 
-from tools.kokoro_service.config import settings
+try:
+    from kokoro_service.config import settings
+except ImportError:
+    from tools.kokoro_service.config import settings
 
 logger = logging.getLogger("kokoro_service.engine")
 

@@ -313,3 +313,63 @@ def test_synthesize_speech_provider_errors(
 
     finally:
         app.dependency_overrides.clear()
+
+
+def test_service_restart_recovery_and_isolation_without_mutation(
+    client: TestClient,
+    db_session: Session,
+    test_household: Household,
+    auth_actor: tuple[User, str, str],
+):
+    """
+    Focused Phase 5C.2 Test: Service recovery and household isolation without mutation.
+    1. Simulates Kokoro outage (service returns 503 unavailable) on initial speech request.
+    2. Confirms recoverable error response without corrupting or mutating activity tables.
+    3. Simulates service restart recovery (adapter successfully returns synthesized audio).
+    4. Confirms that a request with another household's ID is rejected (403/404) and cannot
+       access speech or repopulate cross-household state.
+    """
+    actor, session_token, csrf_token = auth_actor
+    set_auth_cookies(client, session_token, csrf_token)
+    url = f"/api/v1/households/{test_household.id}/assistant/synthesize-speech"
+    headers = auth_headers(csrf_token)
+
+    initial_activities_count = db_session.query(Activity).filter(Activity.household_id == test_household.id).count()
+
+    mock_adapter = AsyncMock(spec=KokoroAdapter)
+    app.dependency_overrides[get_kokoro_adapter] = lambda: mock_adapter
+
+    try:
+        # Step 1: Kokoro is temporarily down/restarting (503 Service Unavailable)
+        mock_adapter.synthesize_text.side_effect = TTSProviderUnavailableError("Connection refused")
+        resp_down = client.post(url, json={"text": "I drafted a proposal for yoga tomorrow."}, headers=headers)
+        assert resp_down.status_code == 503
+        assert resp_down.json()["detail"]["code"] == "TTS_PROVIDER_UNAVAILABLE"
+
+        # Verify zero database side-effects/mutations occurred despite the outage
+        db_session.expire_all()
+        current_activities_count = db_session.query(Activity).filter(Activity.household_id == test_household.id).count()
+        assert current_activities_count == initial_activities_count
+
+        # Step 2: Kokoro completes restart and recovers (returns valid audio)
+        dummy_wav = create_dummy_wav_bytes(duration_sec=1.5)
+        mock_adapter.synthesize_text.side_effect = None
+        mock_adapter.synthesize_text.return_value = (dummy_wav, 1.5, 24000)
+
+        resp_recovered = client.post(url, json={"text": "I drafted a proposal for yoga tomorrow."}, headers=headers)
+        assert resp_recovered.status_code == 200
+        assert resp_recovered.headers["Content-Type"] == "audio/wav"
+        assert resp_recovered.content == dummy_wav
+
+        # Step 3: Household isolation - verify non-member household cannot synthesize
+        foreign_household_id = uuid.uuid4()
+        foreign_url = f"/api/v1/households/{foreign_household_id}/assistant/synthesize-speech"
+        resp_foreign = client.post(foreign_url, json={"text": "Private household text"}, headers=headers)
+        assert resp_foreign.status_code in (403, 404)
+
+        # Confirm zero activity mutation throughout entire cycle
+        assert db_session.query(Activity).filter(Activity.household_id == test_household.id).count() == initial_activities_count
+
+    finally:
+        app.dependency_overrides.clear()
+

@@ -621,6 +621,25 @@ class WorkflowService:
                     status_code=404, detail="Associated activity no longer accessible."
                 )
 
+            speech_meta = None
+            try:
+                from app.ai.speech_formatter import SpeechFormatter
+                speech_meta = SpeechFormatter.format_apply_outcome(
+                    outcome=ProposalApplyResponse(
+                        proposal_id=prop.id,
+                        workflow_id=wf.id,
+                        activity_id=applied_act.id,
+                        is_replayed=True,
+                        is_purged=False,
+                        applied_at=prop.applied_at or prop.updated_at,
+                        message="Proposal was already applied. Replaying committed outcome.",
+                    ),
+                    activity_title=getattr(applied_act, "title", None),
+                    operation=prop.operation,
+                )
+            except Exception as e:
+                logger.warning(f"Could not format speech for replayed apply: {e}")
+
             return ProposalApplyResponse(
                 proposal_id=prop.id,
                 workflow_id=wf.id,
@@ -629,6 +648,7 @@ class WorkflowService:
                 is_purged=False,
                 applied_at=prop.applied_at or prop.updated_at,
                 message="Proposal was already applied. Replaying committed outcome.",
+                speech=speech_meta,
             )
 
         # 4. Check terminal / invalid states
@@ -978,6 +998,25 @@ class WorkflowService:
         except Exception as e:
             logger.warning(f"Could not auto-set conversation focus on apply: {e}")
 
+        # Attach speech metadata safely
+        speech_meta = None
+        try:
+            from app.ai.speech_formatter import SpeechFormatter
+            speech_meta = SpeechFormatter.format_apply_outcome(
+                outcome=ProposalApplyResponse(
+                    proposal_id=prop.id,
+                    workflow_id=wf.id,
+                    activity_id=applied_activity_id,
+                    is_replayed=False,
+                    applied_at=now,
+                    message="Proposal successfully applied and activity committed.",
+                ),
+                activity_title=getattr(activity, "title", None),
+                operation=prop.operation,
+            )
+        except Exception as e:
+            logger.warning(f"Could not format speech for apply outcome: {e}")
+
         return ProposalApplyResponse(
             proposal_id=prop.id,
             workflow_id=wf.id,
@@ -985,6 +1024,7 @@ class WorkflowService:
             is_replayed=False,
             applied_at=now,
             message="Proposal successfully applied and activity committed.",
+            speech=speech_meta,
         )
 
     @classmethod
@@ -1058,9 +1098,24 @@ class WorkflowService:
         wf.updated_at = now
         db.flush()
 
+        speech_meta = None
+        try:
+            from app.ai.speech_formatter import SpeechFormatter
+            speech_meta = SpeechFormatter.format_reject_outcome(
+                ProposalRejectResponse(
+                    proposal_id=prop.id,
+                    workflow_id=wf.id,
+                    rejected_at=now,
+                    message="Proposal has been rejected and discarded. No activity changes were saved.",
+                )
+            )
+        except Exception as e:
+            logger.warning(f"Could not format speech for reject outcome: {e}")
+
         return ProposalRejectResponse(
             proposal_id=prop.id,
             workflow_id=wf.id,
             rejected_at=now,
             message="Proposal has been rejected and discarded. No activity changes were saved.",
+            speech=speech_meta,
         )

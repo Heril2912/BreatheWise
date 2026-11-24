@@ -535,11 +535,28 @@ ValidatedPreviewOperation = Annotated[
 ]
 
 
+class SpeechMetadata(BaseModel):
+    """
+    Grounded speakable text and metadata associated with an assistant response (Phase 5B.1).
+    Ready for client playback or explicit synthesis via Kokoro TTS.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., max_length=500, description="Speakable concise text")
+    voice: str = Field(default="af_heart", description="Allowlisted voice name")
+    speed: float = Field(default=1.0, ge=0.8, le=1.2, description="Speech rate")
+    response_kind: str = Field(..., description="Kind of response")
+    reference_id: str | None = Field(default=None, description="Correlating entity ID")
+
+
 class ProposalPreviewResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     result_kind: Literal["unpersisted_preview"] = "unpersisted_preview"
     assistant_message: str | None = None
     operation: ValidatedPreviewOperation
+    speech: SpeechMetadata | None = Field(
+        default=None, description="Optional grounded speakable text and metadata (Phase 5B.1)"
+    )
 
 
 class AssistantProposeResponse(BaseModel):
@@ -564,6 +581,9 @@ class AssistantProposeResponse(BaseModel):
     notice: str = Field(
         default="This is a pending proposal awaiting user review. No activity changes have been saved."
     )
+    speech: SpeechMetadata | None = Field(
+        default=None, description="Optional grounded speakable text and metadata (Phase 5B.1)"
+    )
 
 
 class AssistantClarifyResponse(BaseModel):
@@ -582,6 +602,9 @@ class AssistantClarifyResponse(BaseModel):
     candidate_activities: list[CandidateActivitySummary] = Field(default_factory=list)
     unresolved_fields: list[str] = Field(default_factory=list)
     expires_at: datetime | None = None
+    speech: SpeechMetadata | None = Field(
+        default=None, description="Optional grounded speakable text and metadata (Phase 5B.1)"
+    )
 
 
 class ActivityQueryMatch(BaseModel):
@@ -607,6 +630,9 @@ class AssistantQueryResponse(BaseModel):
         default=None, description="Conversational explanation of query results"
     )
     notice: str | None = None
+    speech: SpeechMetadata | None = Field(
+        default=None, description="Optional grounded speakable text and metadata (Phase 5B.1)"
+    )
 
 
 class AssistantNoActionResponse(BaseModel):
@@ -617,6 +643,9 @@ class AssistantNoActionResponse(BaseModel):
         default=None, description="Conversational explanation of why no action was taken"
     )
     preserved_intent: str | None = None
+    speech: SpeechMetadata | None = Field(
+        default=None, description="Optional grounded speakable text and metadata (Phase 5B.1)"
+    )
 
 
 class AssistantErrorResponse(BaseModel):
@@ -624,6 +653,9 @@ class AssistantErrorResponse(BaseModel):
     result_kind: Literal["error"] = "error"
     error_code: str
     message: str
+    speech: SpeechMetadata | None = Field(
+        default=None, description="Optional grounded speakable text and metadata (Phase 5B.1)"
+    )
 
 
 AssistantInterpretationResponse = Annotated[
@@ -698,6 +730,9 @@ class ProposalApplyResponse(BaseModel):
     )
     applied_at: datetime
     message: str = "Proposal successfully applied and activity committed."
+    speech: SpeechMetadata | None = Field(
+        default=None, description="Optional grounded speakable text and metadata (Phase 5B.1)"
+    )
 
 
 class ProposalRejectResponse(BaseModel):
@@ -707,6 +742,9 @@ class ProposalRejectResponse(BaseModel):
     workflow_id: uuid.UUID
     rejected_at: datetime
     message: str = "Proposal has been rejected and discarded. No activity changes were saved."
+    speech: SpeechMetadata | None = Field(
+        default=None, description="Optional grounded speakable text and metadata (Phase 5B.1)"
+    )
 
 
 # -----------------------------------------------------------------------------

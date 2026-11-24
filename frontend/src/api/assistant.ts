@@ -140,6 +140,14 @@ export interface CandidateActivitySummary {
   subject_type: SubjectType
 }
 
+export interface SpeechMetadata {
+  text: string
+  voice: string
+  speed: number
+  response_kind: string
+  reference_id?: string | null
+}
+
 export interface AssistantProposeResponse {
   result_kind: 'proposal_preview'
   workflow_id: string
@@ -153,6 +161,7 @@ export interface AssistantProposeResponse {
   expires_at: string
   assistant_message?: string | null
   notice?: string
+  speech?: SpeechMetadata | null
 }
 
 export interface AssistantClarifyResponse {
@@ -165,6 +174,7 @@ export interface AssistantClarifyResponse {
   candidate_activities: CandidateActivitySummary[]
   expires_at?: string | null
   assistant_message?: string | null
+  speech?: SpeechMetadata | null
 }
 
 export interface ActivityQueryMatch {
@@ -186,6 +196,7 @@ export interface AssistantQueryResponse {
   is_truncated: boolean
   notice?: string | null
   assistant_message?: string | null
+  speech?: SpeechMetadata | null
 }
 
 export interface AssistantNoActionResponse {
@@ -193,12 +204,14 @@ export interface AssistantNoActionResponse {
   reason: string
   preserved_intent?: string | null
   assistant_message?: string | null
+  speech?: SpeechMetadata | null
 }
 
 export interface AssistantErrorResponse {
   result_kind: 'error'
   error_code: string
   message: string
+  speech?: SpeechMetadata | null
 }
 
 export type AssistantInterpretationResponse =
@@ -216,6 +229,7 @@ export interface ProposalApplyResponse {
   is_replayed: boolean
   applied_at: string
   message: string
+  speech?: SpeechMetadata | null
 }
 
 export interface ProposalRejectResponse {
@@ -224,6 +238,7 @@ export interface ProposalRejectResponse {
   workflow_id: string
   rejected_at: string
   message: string
+  speech?: SpeechMetadata | null
 }
 
 export interface SavedActivity {
@@ -628,4 +643,43 @@ export async function transcribeAudio(
       signal,
     }
   )
+}
+
+// ---------------------------------------------------------------------------
+// Text-to-Speech (Kokoro) Synthesis Contracts (Phase 5A.3 & 5B.2)
+// ---------------------------------------------------------------------------
+
+export interface SpeechSynthesisRequest {
+  text: string
+  voice?: string | null
+  speed?: number
+}
+
+export const SYNTHESIS_TIMEOUT_MS = 20000 // 20s timeout for Kokoro speech synthesis
+
+/**
+ * Requests speech audio (WAV) from the authenticated household-scoped TTS endpoint.
+ * Returns an audio Blob (audio/wav).
+ */
+export async function synthesizeSpeech(
+  householdId: string,
+  payload: SpeechSynthesisRequest,
+  signal?: AbortSignal
+): Promise<Blob> {
+  const blob = await apiClient<Blob>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/assistant/synthesize-speech`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      responseType: 'blob',
+      timeoutMs: SYNTHESIS_TIMEOUT_MS,
+      signal,
+    }
+  )
+
+  // Validate blob type and boundaries
+  if (!blob || blob.size === 0) {
+    throw new Error('Received empty audio payload from speech service.')
+  }
+  return blob
 }

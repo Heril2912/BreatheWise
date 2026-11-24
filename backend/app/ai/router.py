@@ -106,6 +106,32 @@ def get_interpretation_service() -> InterpretationService:
     return _interpretation_service
 
 
+def attach_speech_to_interpretation_response(
+    resp: AssistantInterpretationResponse,
+    tz_name: str | None = None,
+) -> AssistantInterpretationResponse:
+    """
+    Safely attaches deterministic grounded speech metadata to an assistant response (Phase 5B.1).
+    Never raises an exception or fails the primary response.
+    """
+    try:
+        from app.ai.speech_formatter import SpeechFormatter
+
+        if isinstance(resp, (AssistantProposeResponse, ProposalPreviewResult)):
+            resp.speech = SpeechFormatter.format_proposal(resp, tz_name=tz_name)
+        elif isinstance(resp, AssistantClarifyResponse):
+            resp.speech = SpeechFormatter.format_clarification(resp)
+        elif isinstance(resp, AssistantQueryResponse):
+            resp.speech = SpeechFormatter.format_query(resp, tz_name=tz_name)
+        elif isinstance(resp, AssistantNoActionResponse):
+            resp.speech = SpeechFormatter.format_no_action(resp)
+        elif isinstance(resp, AssistantErrorResponse):
+            resp.speech = SpeechFormatter.format_error(resp)
+    except Exception as e:
+        logger.warning(f"Could not attach speech to interpretation response: {e}")
+    return resp
+
+
 @router.post(
     "/interpret",
     response_model=AssistantInterpretationResponse,
@@ -305,6 +331,7 @@ async def interpret_user_request(
     except Exception as e:
         logger.warning(f"Could not record conversation turn: {e}")
 
+    final_response = attach_speech_to_interpretation_response(final_response, tz_name=tz_name)
     db.commit()
     return final_response
 
@@ -383,16 +410,19 @@ def get_assistant_workflow(
                 evidence=active_prop.evidence or [],
             )
 
-        return AssistantProposeResponse(
-            workflow_id=wf.id,
-            workflow_revision=wf.revision,
-            proposal_id=active_prop.id,
-            household_id=wf.household_id,
-            actor_user_id=wf.actor_user_id,
-            status="pending_review",
-            review_required=True,
-            operation=op_preview,
-            expires_at=active_prop.expires_at,
+        return attach_speech_to_interpretation_response(
+            AssistantProposeResponse(
+                workflow_id=wf.id,
+                workflow_revision=wf.revision,
+                proposal_id=active_prop.id,
+                household_id=wf.household_id,
+                actor_user_id=wf.actor_user_id,
+                status="pending_review",
+                review_required=True,
+                operation=op_preview,
+                expires_at=active_prop.expires_at,
+            ),
+            tz_name=wf.timezone,
         )
 
     if active_clar:
@@ -417,19 +447,25 @@ def get_assistant_workflow(
                 except Exception:
                     pass
 
-        return AssistantClarifyResponse(
-            workflow_id=wf.id,
-            workflow_revision=wf.revision,
-            clarification_id=active_clar.id,
-            turn_number=active_clar.turn_number,
-            question=active_clar.question,
-            candidate_activities=cand_summaries,
-            expires_at=active_clar.expires_at,
+        return attach_speech_to_interpretation_response(
+            AssistantClarifyResponse(
+                workflow_id=wf.id,
+                workflow_revision=wf.revision,
+                clarification_id=active_clar.id,
+                turn_number=active_clar.turn_number,
+                question=active_clar.question,
+                candidate_activities=cand_summaries,
+                expires_at=active_clar.expires_at,
+            ),
+            tz_name=wf.timezone,
         )
 
-    return AssistantErrorResponse(
-        error_code="NO_ACTIVE_STATE",
-        message="Workflow has no active pending proposal or clarification.",
+    return attach_speech_to_interpretation_response(
+        AssistantErrorResponse(
+            error_code="NO_ACTIVE_STATE",
+            message="Workflow has no active pending proposal or clarification.",
+        ),
+        tz_name=wf.timezone,
     )
 
 
@@ -712,6 +748,7 @@ async def reply_to_clarification(
     except Exception as e:
         logger.warning(f"Could not record clarification turns in conversation: {e}")
 
+    final_response = attach_speech_to_interpretation_response(final_response, tz_name=tz_name)
     db.commit()
     return final_response
 

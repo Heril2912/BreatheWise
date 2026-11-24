@@ -47,6 +47,7 @@ interface VoiceRecordingSectionProps {
   ) => Promise<boolean>
   isAssistantBusy?: boolean
   pendingClarification?: PendingClarificationTarget | null
+  onRecordingStateChange?: (isRecording: boolean) => void
 }
 
 function formatDuration(totalSeconds: number): string {
@@ -62,6 +63,7 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
   onSubmitAnswer,
   isAssistantBusy = false,
   pendingClarification = null,
+  onRecordingStateChange,
 }) => {
   const [isTranscribing, setIsTranscribing] = useState(false)
   const [isSubmittingToAssistant, setIsSubmittingToAssistant] = useState(false)
@@ -234,6 +236,20 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
     cancelRecording,
     clearError: clearRecorderError,
   } = useAudioRecorder(undefined, handleRecordingComplete)
+
+  // Notify parent component of recording state changes for microphone/speaker mutual exclusion
+  useEffect(() => {
+    if (onRecordingStateChange) {
+      onRecordingStateChange(recorderState === 'recording' || recorderState === 'requesting_permission')
+    }
+  }, [recorderState, onRecordingStateChange])
+
+  // Household change isolation: cancel active recorder when household changes
+  useEffect(() => {
+    if (currentHouseholdIdRef.current !== householdId) {
+      cancelRecording()
+    }
+  }, [householdId, cancelRecording])
 
   const handleStart = async () => {
     // New recording generation invalidates previous review and async responses

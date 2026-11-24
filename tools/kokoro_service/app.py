@@ -15,9 +15,14 @@ import uuid
 from fastapi import Depends, FastAPI, HTTPException, Header, Response, status
 from fastapi.responses import JSONResponse
 
-from tools.kokoro_service.config import settings
-from tools.kokoro_service.engine import engine
-from tools.kokoro_service.schemas import HealthResponse, SynthesizeRequest
+try:
+    from kokoro_service.config import settings
+    from kokoro_service.engine import engine
+    from kokoro_service.schemas import HealthResponse, SynthesizeRequest
+except ImportError:
+    from tools.kokoro_service.config import settings
+    from tools.kokoro_service.engine import engine
+    from tools.kokoro_service.schemas import HealthResponse, SynthesizeRequest
 
 logging.basicConfig(
     level=logging.INFO,

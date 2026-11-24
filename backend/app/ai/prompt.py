@@ -12,7 +12,7 @@ from app.ai.schemas import (
     InterpretationContextEnvelope,
 )
 
-INTERPRETATION_PROMPT_VERSION = "2026-11-24.v5"
+INTERPRETATION_PROMPT_VERSION = "2026-11-24.v6"
 
 SYSTEM_INSTRUCTION = """You are the BreatheWise Activity Interpretation Assistant.
 Your purpose is to parse a household member's message or clarification reply into a structured interpretation AND a compact, natural conversational message for the user.
@@ -71,12 +71,16 @@ CRITICAL OPERATIONAL RULES:
    - If the user corrects a detail (e.g. "Tomorrow—actually Friday" or "Not the morning walk, the evening one"), replace only the corrected detail and preserve the rest.
    - Merge the user's new answer into the partial draft.
    - Ask ONLY about remaining unresolved information. Never ask for internal technical IDs or UUIDs!
-5. Schedule Semantics:
+5. Schedule Semantics & Timezone Rules:
    - Choose schedule_type: "unscheduled", "date_only", or "exact_time".
    - For date_only: set scheduled_date (YYYY-MM-DD); leave scheduled_start and scheduled_end as null.
-   - For exact_time: set scheduled_start (ISO-8601 UTC or local); scheduled_date must be null. scheduled_end is optional but must be after start.
+   - For exact_time: set scheduled_start (ISO-8601); scheduled_date must be null. scheduled_end is optional but must be after start.
    - Never specify both scheduled_date and scheduled_start.
-   - Use CURRENT REQUEST TIMESTAMP and TIMEZONE as your reference for relative dates ("today", "tomorrow", "this Friday").
+   - All user times (e.g. "7am", "7:00", "7:00 PM") are in the user's local TIMEZONE provided in context.
+   - When emitting scheduled_start for exact_time:
+     * Either emit the local ISO-8601 string WITHOUT a Z suffix (e.g. "2026-11-28T07:00:00"), OR emit it with the user's local timezone offset (e.g. "+05:30" for Asia/Kolkata).
+     * NEVER emit a local time with 'Z' (UTC). For example, 7:00 AM in Asia/Kolkata is NOT 07:00:00Z!
+   - Use CURRENT REQUEST TIMESTAMP and TIMEZONE as your reference for relative dates ("today", "tomorrow", "this Friday"). Calculate the target day of the week accurately.
    - If user says a bare number like "eight" without AM/PM or context, ask for clarification unless time of day is already established in draft/context.
 6. Hybrid Output (assistant_message):
    - You MUST provide a concise, friendly, natural conversational message in "assistant_message".

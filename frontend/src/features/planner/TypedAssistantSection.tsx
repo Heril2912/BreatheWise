@@ -25,6 +25,8 @@ import {
 } from '../../api/assistant'
 import { ApiError } from '../../api/client'
 import { VoiceRecordingSection } from './voice/VoiceRecordingSection'
+import { useSpeechPlayer } from './voice/useSpeechPlayer'
+import { SpeechPlaybackControls } from './voice/SpeechPlaybackControls'
 import './TypedAssistantSection.css'
 
 interface TypedAssistantSectionProps {
@@ -56,8 +58,26 @@ export function TypedAssistantSection({
   const [isLoading, setIsLoading] = useState(false)
   const [isApplying, setIsApplying] = useState(false)
   const [isRejecting, setIsRejecting] = useState(false)
+  const [isRecordingActive, setIsRecordingActive] = useState(false)
   const [generalError, setGeneralError] = useState<string | null>(null)
   const [saveUnknownState, setSaveUnknownState] = useState<boolean>(false)
+
+  // Speech playback hook (Phase 5B.2 & 5C.1)
+  const {
+    state: speechState,
+    isMuted: isSpeechMuted,
+    activeSpeechId,
+    error: speechError,
+    replayInfo: speechReplayInfo,
+    isReplayAvailable: isSpeechReplayAvailable,
+    play: playSpeech,
+    stop: stopSpeech,
+    toggleMute: toggleSpeechMute,
+    clearError: clearSpeechError,
+  } = useSpeechPlayer({
+    householdId,
+    isRecording: isRecordingActive,
+  })
 
   // Progress inspection handler
   const handleInspectProgress = async (actId: string) => {
@@ -486,6 +506,7 @@ export function TypedAssistantSection({
   // Reset workflow
   const handleResetWorkflow = () => {
     handleCancelRequest()
+    stopSpeech()
     setActiveResponse(null)
     setLastCommittedResult(null)
     setLastRejectedResult(null)
@@ -677,6 +698,23 @@ export function TypedAssistantSection({
             Activity ID: <code>{lastCommittedResult.activity_id}</code> | Committed at:{' '}
             {new Date(lastCommittedResult.applied_at).toLocaleTimeString()}
           </div>
+          {lastCommittedResult.speech && (
+            <SpeechPlaybackControls
+              speech={lastCommittedResult.speech}
+              responseId={`applied-${lastCommittedResult.proposal_id}`}
+              playbackState={speechState}
+              isMuted={isSpeechMuted}
+              activeSpeechId={activeSpeechId}
+              error={speechError}
+              replayInfo={speechReplayInfo}
+              isReplayCached={isSpeechReplayAvailable(`applied-${lastCommittedResult.proposal_id}`)}
+              isRecording={isRecordingActive}
+              onPlay={playSpeech}
+              onStop={stopSpeech}
+              onToggleMute={toggleSpeechMute}
+              onClearError={clearSpeechError}
+            />
+          )}
         </div>
       )}
 
@@ -687,6 +725,23 @@ export function TypedAssistantSection({
           <div style={{ fontSize: '0.75rem', marginTop: '0.25rem' }}>
             Zero activities or events were changed.
           </div>
+          {lastRejectedResult.speech && (
+            <SpeechPlaybackControls
+              speech={lastRejectedResult.speech}
+              responseId={`rejected-${lastRejectedResult.proposal_id}`}
+              playbackState={speechState}
+              isMuted={isSpeechMuted}
+              activeSpeechId={activeSpeechId}
+              error={speechError}
+              replayInfo={speechReplayInfo}
+              isReplayCached={isSpeechReplayAvailable(`rejected-${lastRejectedResult.proposal_id}`)}
+              isRecording={isRecordingActive}
+              onPlay={playSpeech}
+              onStop={stopSpeech}
+              onToggleMute={toggleSpeechMute}
+              onClearError={clearSpeechError}
+            />
+          )}
         </div>
       )}
 
@@ -696,6 +751,7 @@ export function TypedAssistantSection({
         onSubmitToAssistant={handleSpeechSubmit}
         onSubmitAnswer={handleSpeechAnswerClarification}
         isAssistantBusy={isLoading || isApplying || isRejecting}
+        onRecordingStateChange={setIsRecordingActive}
         pendingClarification={
           activeResponse && activeResponse.result_kind === 'clarify'
             ? {
@@ -837,6 +893,25 @@ export function TypedAssistantSection({
                   {isRejecting ? 'Rejecting...' : 'Reject & Discard'}
                 </button>
               </div>
+
+              {/* Grounded Speech Controls */}
+              {activeResponse.speech && (
+                <SpeechPlaybackControls
+                  speech={activeResponse.speech}
+                  responseId={`proposal-${activeResponse.proposal_id}`}
+                  playbackState={speechState}
+                  isMuted={isSpeechMuted}
+                  activeSpeechId={activeSpeechId}
+                  error={speechError}
+                  replayInfo={speechReplayInfo}
+                  isReplayCached={isSpeechReplayAvailable(`proposal-${activeResponse.proposal_id}`)}
+                  isRecording={isRecordingActive}
+                  onPlay={playSpeech}
+                  onStop={stopSpeech}
+                  onToggleMute={toggleSpeechMute}
+                  onClearError={clearSpeechError}
+                />
+              )}
             </div>
           )}
 
@@ -903,6 +978,25 @@ export function TypedAssistantSection({
                   {isLoading ? 'Submitting...' : 'Reply'}
                 </button>
               </form>
+
+              {/* Grounded Speech Controls */}
+              {activeResponse.speech && (
+                <SpeechPlaybackControls
+                  speech={activeResponse.speech}
+                  responseId={`clarify-${activeResponse.clarification_id || activeResponse.workflow_id}`}
+                  playbackState={speechState}
+                  isMuted={isSpeechMuted}
+                  activeSpeechId={activeSpeechId}
+                  error={speechError}
+                  replayInfo={speechReplayInfo}
+                  isReplayCached={isSpeechReplayAvailable(`clarify-${activeResponse.clarification_id || activeResponse.workflow_id}`)}
+                  isRecording={isRecordingActive}
+                  onPlay={playSpeech}
+                  onStop={stopSpeech}
+                  onToggleMute={toggleSpeechMute}
+                  onClearError={clearSpeechError}
+                />
+              )}
             </div>
           )}
 
@@ -946,6 +1040,25 @@ export function TypedAssistantSection({
                   ))}
                 </div>
               )}
+
+              {/* Grounded Speech Controls */}
+              {activeResponse.speech && (
+                <SpeechPlaybackControls
+                  speech={activeResponse.speech}
+                  responseId="query-results"
+                  playbackState={speechState}
+                  isMuted={isSpeechMuted}
+                  activeSpeechId={activeSpeechId}
+                  error={speechError}
+                  replayInfo={speechReplayInfo}
+                  isReplayCached={isSpeechReplayAvailable("query-results")}
+                  isRecording={isRecordingActive}
+                  onPlay={playSpeech}
+                  onStop={stopSpeech}
+                  onToggleMute={toggleSpeechMute}
+                  onClearError={clearSpeechError}
+                />
+              )}
             </div>
           )}
 
@@ -966,6 +1079,25 @@ export function TypedAssistantSection({
                   Preserved Intent: {activeResponse.preserved_intent}
                 </p>
               )}
+
+              {/* Grounded Speech Controls */}
+              {activeResponse.speech && (
+                <SpeechPlaybackControls
+                  speech={activeResponse.speech}
+                  responseId="no-action"
+                  playbackState={speechState}
+                  isMuted={isSpeechMuted}
+                  activeSpeechId={activeSpeechId}
+                  error={speechError}
+                  replayInfo={speechReplayInfo}
+                  isReplayCached={isSpeechReplayAvailable("no-action")}
+                  isRecording={isRecordingActive}
+                  onPlay={playSpeech}
+                  onStop={stopSpeech}
+                  onToggleMute={toggleSpeechMute}
+                  onClearError={clearSpeechError}
+                />
+              )}
             </div>
           )}
 
@@ -980,6 +1112,25 @@ export function TypedAssistantSection({
               <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--color-error-text)' }}>
                 {activeResponse.message}
               </p>
+
+              {/* Grounded Speech Controls */}
+              {activeResponse.speech && (
+                <SpeechPlaybackControls
+                  speech={activeResponse.speech}
+                  responseId={`error-${activeResponse.error_code}`}
+                  playbackState={speechState}
+                  isMuted={isSpeechMuted}
+                  activeSpeechId={activeSpeechId}
+                  error={speechError}
+                  replayInfo={speechReplayInfo}
+                  isReplayCached={isSpeechReplayAvailable(`error-${activeResponse.error_code}`)}
+                  isRecording={isRecordingActive}
+                  onPlay={playSpeech}
+                  onStop={stopSpeech}
+                  onToggleMute={toggleSpeechMute}
+                  onClearError={clearSpeechError}
+                />
+              )}
             </div>
           )}
         </div>
@@ -1204,7 +1355,32 @@ function CreateProposalView({
             )}
             {preview.scheduled_start && (
               <span>
-                Start: <strong>{new Date(preview.scheduled_start).toLocaleTimeString()}</strong>{' '}
+                Start: <strong>
+                  {(() => {
+                    try {
+                      const d = new Date(preview.scheduled_start)
+                      return (
+                        <>
+                          {d.toLocaleDateString(undefined, {
+                            timeZone: timezone || undefined,
+                            weekday: 'short',
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric',
+                          })}{' '}
+                          {d.toLocaleTimeString(undefined, {
+                            timeZone: timezone || undefined,
+                            hour: 'numeric',
+                            minute: '2-digit',
+                            second: '2-digit',
+                          })}
+                        </>
+                      )
+                    } catch {
+                      return preview.scheduled_start
+                    }
+                  })()}
+                </strong>{' '}
                 ({timezone})
               </span>
             )}
@@ -1263,8 +1439,14 @@ function UpdateProposalView({
           let displayOld = oldVal !== undefined ? String(oldVal) : '—'
           if (k.includes('start') || k.includes('end')) {
             try {
-              if (newVal) displayNew = new Date(String(newVal)).toLocaleTimeString() + ` (${timezone})`
-              if (oldVal) displayOld = new Date(String(oldVal)).toLocaleTimeString() + ` (${timezone})`
+              if (newVal) {
+                const dn = new Date(String(newVal))
+                displayNew = `${dn.toLocaleDateString(undefined, { timeZone: timezone || undefined, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} ${dn.toLocaleTimeString(undefined, { timeZone: timezone || undefined })} (${timezone})`
+              }
+              if (oldVal) {
+                const do_ = new Date(String(oldVal))
+                displayOld = `${do_.toLocaleDateString(undefined, { timeZone: timezone || undefined, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} ${do_.toLocaleTimeString(undefined, { timeZone: timezone || undefined })} (${timezone})`
+              }
             } catch {
               // fallback
             }

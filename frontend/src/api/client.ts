@@ -8,6 +8,7 @@
 export interface ApiClientOptions extends RequestInit {
   timeoutMs?: number
   skipCsrf?: boolean
+  responseType?: 'json' | 'blob'
 }
 
 export class ApiError extends Error {
@@ -57,7 +58,13 @@ export async function apiClient<T>(
   url: string,
   options: ApiClientOptions = {}
 ): Promise<T> {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, skipCsrf = false, headers: customHeaders, ...fetchOpts } = options
+  const {
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    skipCsrf = false,
+    responseType = 'json',
+    headers: customHeaders,
+    ...fetchOpts
+  } = options
   const headers = new Headers(customHeaders || {})
 
   if (!headers.has('Content-Type') && fetchOpts.body && !(fetchOpts.body instanceof FormData)) {
@@ -149,6 +156,11 @@ export async function apiClient<T>(
     // Handle empty 204 or responses with zero content-length
     if (response.status === 204) {
       return {} as T
+    }
+
+    if (responseType === 'blob') {
+      const blob = await response.blob()
+      return blob as unknown as T
     }
 
     const contentType = response.headers.get('content-type')
