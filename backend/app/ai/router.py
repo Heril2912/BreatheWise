@@ -46,16 +46,20 @@ from app.ai.schemas import (
     AssistantQueryResponse,
     CandidateActivitySummary,
     ClarificationReplyPayload,
+    ConversationFocusSelectPayload,
+    ConversationResetPayload,
+    ConversationResetResponse,
+    ConversationStateOut,
+    ConversationTurnSummary,
     CreateActivityPreview,
     InterpretationContextEnvelope,
     InterpretationRequestPayload,
-    ConversationTurnSummary,
     PartialDraftActivity,
-    SupportedOperationEnum,
     ProposalApplyResponse,
     ProposalPreviewResult,
     ProposalRejectResponse,
     RejectProposalPayload,
+    SupportedOperationEnum,
     UpdateActivityPreview,
 )
 from app.ai.service import InterpretationService
@@ -131,12 +135,45 @@ async def interpret_user_request(
         limit=10,
     )
 
-    # 4. Prepare context envelope
+    # 4. Prepare context envelope with conversation focus and recent turns
+    from app.ai.conversation_service import ConversationService
+    active_conv = ConversationService.get_or_create_active_conversation(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+        timezone=tz_name,
+        now=request_timestamp,
+    )
+    validated_focus = ConversationService.get_validated_focus(
+        db=db,
+        conversation_id=active_conv.id,
+        actor_id=actor.id,
+        now=request_timestamp,
+    )
+
+    # If focus exists and candidates list doesn't include it, ensure candidate_versions has it
+    if validated_focus and validated_focus.activity_id not in retrieval_result.candidate_versions:
+        retrieval_result.candidate_versions[validated_focus.activity_id] = validated_focus.observed_version
+
+    # Map recent conversation turns into summary turns for context
+    recent_turn_summaries: list[ConversationTurnSummary] = []
+    if active_conv.turns:
+        for t in active_conv.turns[-settings.ASSISTANT_MAX_RECENT_TURNS :]:
+            recent_turn_summaries.append(
+                ConversationTurnSummary(
+                    turn_id=str(t.id),
+                    role=t.role,
+                    text=t.content,
+                )
+            )
+
     context = InterpretationContextEnvelope(
         user_text=payload.text,
         timezone=tz_name,
         request_timestamp=request_timestamp,
         candidates=retrieval_result.candidates,
+        current_focus=validated_focus,
+        recent_turns=recent_turn_summaries,
         pending_context=None,
     )
 
@@ -161,6 +198,7 @@ async def interpret_user_request(
     )
 
     # 7. Persist pending proposal or clarification in database
+    persisted_workflow_id = None
     if isinstance(preview_response, (AssistantProposeResponse, ProposalPreviewResult)):
         persisted_response = WorkflowService.persist_proposal(
             db=db,
@@ -173,8 +211,8 @@ async def interpret_user_request(
             submission_key=payload.submission_key,
             assistant_message=preview_response.assistant_message,
         )
-        db.commit()
-        return persisted_response
+        persisted_workflow_id = persisted_response.workflow_id
+        final_response = persisted_response
 
     elif isinstance(preview_response, AssistantClarifyResponse):
         persisted_clarify = WorkflowService.persist_clarification(
@@ -189,10 +227,60 @@ async def interpret_user_request(
             submission_key=payload.submission_key,
             assistant_message=preview_response.assistant_message,
         )
-        db.commit()
-        return persisted_clarify
+        persisted_workflow_id = persisted_clarify.workflow_id
+        final_response = persisted_clarify
+    else:
+        final_response = preview_response
 
-    return preview_response
+    # Phase 3B.1: Record user turn and assistant response turn in active conversation
+    try:
+        from app.ai.conversation_service import ConversationService
+        conv = ConversationService.get_or_create_active_conversation(
+            db=db,
+            household_id=household_id,
+            actor_id=actor.id,
+            timezone=tz_name,
+            now=request_timestamp,
+        )
+        # Record user turn
+        user_turn = ConversationService.record_turn(
+            db=db,
+            conversation=conv,
+            role="user",
+            content=payload.text,
+            workflow_id=persisted_workflow_id,
+            now=request_timestamp,
+        )
+        # Record assistant turn
+        asst_msg = getattr(final_response, "assistant_message", None)
+        if not asst_msg:
+            if isinstance(final_response, AssistantClarifyResponse):
+                asst_msg = final_response.question
+            elif isinstance(final_response, AssistantNoActionResponse):
+                asst_msg = final_response.reason
+            elif isinstance(final_response, AssistantQueryResponse):
+                asst_msg = f"Found {len(final_response.activities)} activities."
+            elif isinstance(final_response, AssistantErrorResponse):
+                asst_msg = final_response.message
+            else:
+                asst_msg = "Proposal generated."
+
+        ConversationService.record_turn(
+            db=db,
+            conversation=conv,
+            role="assistant",
+            content=asst_msg,
+            workflow_id=persisted_workflow_id,
+            now=request_timestamp,
+        )
+
+        if persisted_workflow_id:
+            conv.active_workflow_id = persisted_workflow_id
+    except Exception as e:
+        logger.warning(f"Could not record conversation turn: {e}")
+
+    db.commit()
+    return final_response
 
 
 @router.get(
@@ -444,11 +532,30 @@ async def reply_to_clarification(
         f"Assistant Clarification Question: {clar.question}\n"
         f"User Clarification Answer: {payload.reply_text}"
     )
+    # Fetch active conversation focus if present
+    from app.ai.conversation_service import ConversationService
+    active_conv = ConversationService.get_or_create_active_conversation(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+        timezone=tz_name,
+        now=now,
+    )
+    validated_focus = ConversationService.get_validated_focus(
+        db=db,
+        conversation_id=active_conv.id,
+        actor_id=actor.id,
+        now=now,
+    )
+    if validated_focus and validated_focus.activity_id not in retrieval_result.candidate_versions:
+        retrieval_result.candidate_versions[validated_focus.activity_id] = validated_focus.observed_version
+
     context = InterpretationContextEnvelope(
         user_text=payload.reply_text,
         timezone=tz_name,
         request_timestamp=request_timestamp,
         candidates=retrieval_result.candidates,
+        current_focus=validated_focus,
         pending_context=pending_context_str,
         original_request_text=wf.initial_text,
         accumulated_draft=accumulated_draft,
@@ -479,6 +586,7 @@ async def reply_to_clarification(
     )
 
     # 8. Persist updated proposal or next clarification turn
+    persisted_workflow_id = None
     if isinstance(preview_response, (AssistantProposeResponse, ProposalPreviewResult)):
         persisted_response = WorkflowService.persist_proposal(
             db=db,
@@ -492,8 +600,8 @@ async def reply_to_clarification(
             expected_revision=wf.revision,
             assistant_message=preview_response.assistant_message,
         )
-        db.commit()
-        return persisted_response
+        persisted_workflow_id = persisted_response.workflow_id
+        final_response = persisted_response
 
     elif isinstance(preview_response, AssistantClarifyResponse):
         persisted_clarify = WorkflowService.persist_clarification(
@@ -509,11 +617,50 @@ async def reply_to_clarification(
             expected_revision=wf.revision,
             assistant_message=preview_response.assistant_message,
         )
-        db.commit()
-        return persisted_clarify
+        persisted_workflow_id = persisted_clarify.workflow_id
+        final_response = persisted_clarify
+    else:
+        final_response = preview_response
+
+    # Phase 3B.1: Record conversation turns for clarification reply
+    try:
+        from app.ai.conversation_service import ConversationService
+        conv = ConversationService.get_or_create_active_conversation(
+            db=db,
+            household_id=household_id,
+            actor_id=actor.id,
+            timezone=tz_name,
+            now=now,
+        )
+        ConversationService.record_turn(
+            db=db,
+            conversation=conv,
+            role="user",
+            content=payload.reply_text,
+            workflow_id=wf.id,
+            now=now,
+        )
+        asst_msg = getattr(final_response, "assistant_message", None)
+        if not asst_msg:
+            if isinstance(final_response, AssistantClarifyResponse):
+                asst_msg = final_response.question
+            else:
+                asst_msg = "Updated proposal generated."
+
+        ConversationService.record_turn(
+            db=db,
+            conversation=conv,
+            role="assistant",
+            content=asst_msg,
+            workflow_id=wf.id,
+            now=now,
+        )
+        conv.active_workflow_id = wf.id
+    except Exception as e:
+        logger.warning(f"Could not record clarification turns in conversation: {e}")
 
     db.commit()
-    return preview_response
+    return final_response
 
 
 @router.post(
@@ -574,3 +721,141 @@ def reject_proposal(
     )
     db.commit()
     return result
+
+
+# -----------------------------------------------------------------------------
+# Phase 3B.1 Conversation & Activity Focus Endpoints
+# -----------------------------------------------------------------------------
+
+
+@router.get(
+    "/conversations/current",
+    response_model=ConversationStateOut,
+    status_code=status.HTTP_200_OK,
+)
+def get_current_conversation(
+    household_id: uuid.UUID,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    db: Session = Depends(get_db),
+) -> ConversationStateOut:
+    """
+    Retrieves the current active conversation state for the authenticated actor
+    and household, including validated activity focus and bounded recent turns.
+    """
+    actor, _ = auth
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    from app.ai.conversation_service import ConversationService
+    conv = ConversationService.get_or_create_active_conversation(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+    )
+    db.commit()
+    return ConversationService.get_conversation_state(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+        conversation_id=conv.id,
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/reset",
+    response_model=ConversationResetResponse,
+    status_code=status.HTTP_200_OK,
+)
+def reset_conversation(
+    household_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    payload: ConversationResetPayload,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ConversationResetResponse:
+    """
+    Explicitly resets conversation context: clears activity focus, supersedes active
+    pending workflows, and marks the conversation reset.
+    Zero domain activity mutations; preserves all committed activity records and applied
+    proposal recovery records.
+    """
+    actor, _ = auth
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    from app.ai.conversation_service import ConversationService
+    result = ConversationService.reset_conversation(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+        conversation_id=conversation_id,
+        expected_revision=payload.expected_revision,
+        reason=payload.reason,
+    )
+    db.commit()
+    return result
+
+
+@router.post(
+    "/conversations/{conversation_id}/focus",
+    response_model=ConversationStateOut,
+    status_code=status.HTTP_200_OK,
+)
+def set_explicit_conversation_focus(
+    household_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    payload: ConversationFocusSelectPayload,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ConversationStateOut:
+    """
+    Explicitly selects an authorized activity as focus for the conversation.
+    Focus is a hint aiding interpretation, never authorization or permission.
+    """
+    actor, _ = auth
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    from app.ai.conversation_service import ConversationService
+    from app.ai.models import Conversation, FocusSourceEnum
+    from app.modules.planner.models import Activity
+
+    conv = db.get(Conversation, conversation_id)
+    if not conv or conv.household_id != household_id or conv.actor_user_id != actor.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found or access denied.",
+        )
+
+    if conv.revision != payload.expected_revision:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Conversation revision conflict (expected {payload.expected_revision}, current is {conv.revision}).",
+        )
+
+    act = db.get(Activity, payload.activity_id)
+    if not act or act.household_id != household_id or act.status == ActivityStatusEnum.CANCELLED.value:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Activity not found or is cancelled.",
+        )
+
+    if not ActivityService.can_view_activity(db, act, actor.id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Activity not found or access denied.",
+        )
+
+    ConversationService.set_activity_focus(
+        db=db,
+        conversation=conv,
+        activity=act,
+        focus_source=FocusSourceEnum.EXPLICIT_SELECTION,
+    )
+    db.commit()
+
+    return ConversationService.get_conversation_state(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+        conversation_id=conv.id,
+    )

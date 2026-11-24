@@ -59,6 +59,15 @@ class Settings(BaseSettings):
     ASSISTANT_RETENTION_PURGE_SECONDS: int = 7 * 86400
     ASSISTANT_MAX_CLARIFICATION_TURNS: int = 3
 
+    # Conversation & Activity Focus Bounded State (Phase 3B.1)
+    # Configurable development defaults (not approved user policy):
+    # - Conversation inactivity expiry defaults to 2 hours (7200 seconds)
+    # - Max recent turns to include in context defaults to 6
+    # - Activity focus expiry defaults to 1 hour (3600 seconds)
+    ASSISTANT_CONVERSATION_EXPIRY_SECONDS: int = 7200
+    ASSISTANT_MAX_RECENT_TURNS: int = 6
+    ASSISTANT_FOCUS_EXPIRY_SECONDS: int = 3600
+
     @model_validator(mode="after")
     def check_production_safety(self) -> Settings:
         if self.APP_ENV == "production":

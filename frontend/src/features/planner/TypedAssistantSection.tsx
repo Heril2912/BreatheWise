@@ -6,12 +6,15 @@ import {
   rejectProposal,
   listHouseholdActivities,
   manualCreateActivity,
+  getCurrentConversation,
+  resetConversation,
   type AssistantInterpretationResponse,
   type ProposalApplyResponse,
   type ProposalRejectResponse,
   type SavedActivity,
   type CreateActivityPreview,
   type UpdateActivityPreview,
+  type ConversationStateOut,
 } from '../../api/assistant'
 import { ApiError } from '../../api/client'
 import './TypedAssistantSection.css'
@@ -31,6 +34,10 @@ export function TypedAssistantSection({
   const [inputText, setInputText] = useState('')
   const [clarificationReply, setClarificationReply] = useState('')
   const [rejectReason, setRejectReason] = useState('')
+
+  // Conversation & focus state (Phase 3B)
+  const [conversationState, setConversationState] = useState<ConversationStateOut | null>(null)
+  const [isResettingConv, setIsResettingConv] = useState(false)
 
   // Workflow & interpretation response state
   const [activeResponse, setActiveResponse] = useState<AssistantInterpretationResponse | null>(null)
@@ -75,8 +82,25 @@ export function TypedAssistantSection({
       setSaveUnknownState(false)
       setActivitiesList([])
       setShowActivities(false)
+      setConversationState(null)
     }
   }, [householdId])
+
+  // Fetch current conversation state
+  const refreshConversation = useCallback(async () => {
+    try {
+      const conv = await getCurrentConversation(householdId)
+      if (activeHouseholdIdRef.current === householdId) {
+        setConversationState(conv)
+      }
+    } catch {
+      // Ignored for graceful fallback
+    }
+  }, [householdId])
+
+  useEffect(() => {
+    refreshConversation()
+  }, [refreshConversation])
 
   // Cleanup on unmount
   useEffect(() => {
@@ -86,6 +110,28 @@ export function TypedAssistantSection({
       }
     }
   }, [])
+
+  // Handle explicit conversation reset
+  const handleResetConversation = async () => {
+    if (!conversationState || isResettingConv) return
+    setIsResettingConv(true)
+    setGeneralError(null)
+    try {
+      await resetConversation(householdId, conversationState.conversation_id, conversationState.revision)
+      setActiveResponse(null)
+      setInputText('')
+      setClarificationReply('')
+      await refreshConversation()
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setGeneralError(err.message || 'Failed to reset conversation.')
+      } else {
+        setGeneralError('Could not reset conversation.')
+      }
+    } finally {
+      setIsResettingConv(false)
+    }
+  }
 
   // Load activities list
   const refreshActivities = useCallback(async () => {
@@ -365,6 +411,15 @@ export function TypedAssistantSection({
           >
             {showManualCreate ? 'Close Manual' : 'Manual Create'}
           </button>
+          <button
+            type="button"
+            className="assistant-btn-secondary"
+            onClick={handleResetConversation}
+            disabled={isResettingConv || !conversationState}
+            title="Reset active conversational focus and pending context without deleting activities"
+          >
+            {isResettingConv ? 'Resetting...' : 'Reset Conversation'}
+          </button>
           {(activeResponse || lastCommittedResult || lastRejectedResult) && (
             <button
               type="button"
@@ -376,6 +431,17 @@ export function TypedAssistantSection({
           )}
         </div>
       </div>
+
+      {/* Active Conversation Focus Pill */}
+      {conversationState?.current_focus && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--color-warm-muted)', padding: '0.4rem 0.75rem', borderRadius: 4, fontSize: '0.8125rem', border: '1px solid var(--color-warm-border)' }}>
+          <span style={{ fontWeight: 600, color: 'var(--color-accent-teal)' }}>Active Focus:</span>
+          <span>&quot;{conversationState.current_focus.title}&quot;</span>
+          <span style={{ color: 'var(--color-warm-subtle)', fontSize: '0.75rem' }}>
+            ({conversationState.current_focus.focus_source})
+          </span>
+        </div>
+      )}
 
       {/* Manual Fallback Structured Form */}
       {showManualCreate && (

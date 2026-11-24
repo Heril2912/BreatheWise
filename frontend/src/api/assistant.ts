@@ -309,3 +309,97 @@ export async function manualCreateActivity(
     }
   )
 }
+
+// -----------------------------------------------------------------------------
+// Phase 3B Conversation & Focus API Contracts
+// -----------------------------------------------------------------------------
+
+export interface ActivityFocusSummary {
+  activity_id: string
+  title: string
+  focus_source: 'applied_activity' | 'explicit_selection' | 'resolved_target'
+  observed_version: number
+  scheduled_date?: string | null
+  scheduled_start?: string | null
+  subject_type: SubjectType
+  created_at: string
+  expires_at: string
+}
+
+export interface ConversationTurnOut {
+  turn_id: string
+  sequence_number: number
+  role: string
+  content: string
+  workflow_id?: string | null
+  created_at: string
+}
+
+export interface ConversationStateOut {
+  conversation_id: string
+  household_id: string
+  actor_user_id: string
+  status: string
+  revision: number
+  timezone: string
+  active_workflow_id?: string | null
+  current_focus?: ActivityFocusSummary | null
+  recent_turns: ConversationTurnOut[]
+  expires_at: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ConversationResetResponse {
+  result_kind: 'conversation_reset'
+  conversation_id: string
+  revision: number
+  message: string
+}
+
+export async function getCurrentConversation(
+  householdId: string,
+  signal?: AbortSignal
+): Promise<ConversationStateOut> {
+  return apiClient<ConversationStateOut>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/assistant/conversations/current`,
+    {
+      method: 'GET',
+      signal,
+    }
+  )
+}
+
+export async function resetConversation(
+  householdId: string,
+  conversationId: string,
+  expectedRevision: number,
+  reason?: string,
+  signal?: AbortSignal
+): Promise<ConversationResetResponse> {
+  return apiClient<ConversationResetResponse>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/assistant/conversations/${encodeURIComponent(conversationId)}/reset`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ expected_revision: expectedRevision, reason }),
+      signal,
+    }
+  )
+}
+
+export async function setConversationFocus(
+  householdId: string,
+  conversationId: string,
+  activityId: string,
+  expectedRevision: number,
+  signal?: AbortSignal
+): Promise<ConversationStateOut> {
+  return apiClient<ConversationStateOut>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/assistant/conversations/${encodeURIComponent(conversationId)}/focus`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ activity_id: activityId, expected_revision: expectedRevision }),
+      signal,
+    }
+  )
+}

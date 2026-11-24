@@ -22,7 +22,7 @@ from app.modules.planner.schemas import (
     SupportedOperationEnum,
 )
 
-INTERPRETATION_SCHEMA_VERSION = "2026-11-24.v2"
+INTERPRETATION_SCHEMA_VERSION = "2026-11-24.v3"
 
 
 class ScheduleTypeEnum(str, Enum):
@@ -313,6 +313,9 @@ class InterpretationContextEnvelope(BaseModel):
     previous_assistant_message: str | None = Field(default=None, max_length=1000)
     recent_turns: list[ConversationTurnSummary] = Field(default_factory=list, max_length=6)
 
+    # Phase 3B.2 Conversation Focus & Context Extension
+    current_focus: ActivityFocusSummary | None = None
+
     @field_validator("user_text")
     @classmethod
     def validate_non_empty_text(cls, v: str) -> str:
@@ -568,5 +571,76 @@ class ProposalRejectResponse(BaseModel):
     workflow_id: uuid.UUID
     rejected_at: datetime
     message: str = "Proposal has been rejected and discarded. No activity changes were saved."
+
+
+# -----------------------------------------------------------------------------
+# Phase 3B.1 Conversation & Activity Focus Schemas
+# -----------------------------------------------------------------------------
+
+
+class FocusSourceType(str, Enum):
+    APPLIED_ACTIVITY = "applied_activity"
+    EXPLICIT_SELECTION = "explicit_selection"
+    RESOLVED_TARGET = "resolved_target"
+
+
+class ActivityFocusSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    activity_id: uuid.UUID
+    title: str
+    focus_source: FocusSourceType
+    observed_version: int
+    scheduled_date: date | None = None
+    scheduled_start: datetime | None = None
+    subject_type: SubjectTypeEnum = SubjectTypeEnum.ADULT
+    created_at: datetime
+    expires_at: datetime
+
+
+class ConversationTurnOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    turn_id: uuid.UUID
+    sequence_number: int
+    role: str
+    content: str
+    workflow_id: uuid.UUID | None = None
+    created_at: datetime
+
+
+class ConversationStateOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    conversation_id: uuid.UUID
+    household_id: uuid.UUID
+    actor_user_id: uuid.UUID
+    status: str
+    revision: int
+    timezone: str
+    active_workflow_id: uuid.UUID | None = None
+    current_focus: ActivityFocusSummary | None = None
+    recent_turns: list[ConversationTurnOut] = []
+    expires_at: datetime
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationResetPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(..., ge=1, description="Expected conversation revision to guard concurrency")
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class ConversationResetResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    result_kind: Literal["conversation_reset"] = "conversation_reset"
+    conversation_id: uuid.UUID
+    revision: int
+    message: str = "Conversation context reset. Focus and pending workflow cleared without deleting activities."
+
+
+class ConversationFocusSelectPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    activity_id: uuid.UUID
+    expected_revision: int = Field(..., ge=1, description="Expected conversation revision")
+
 
 

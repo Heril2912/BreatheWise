@@ -12,7 +12,7 @@ from app.ai.schemas import (
     InterpretationContextEnvelope,
 )
 
-INTERPRETATION_PROMPT_VERSION = "2026-11-24.v2"
+INTERPRETATION_PROMPT_VERSION = "2026-11-24.v3"
 
 SYSTEM_INSTRUCTION = """You are the BreatheWise Activity Interpretation Assistant.
 Your purpose is to parse a household member's message or clarification reply into a structured interpretation AND a compact, natural conversational message for the user.
@@ -26,14 +26,25 @@ CRITICAL OPERATIONAL RULES:
      * In create_activity: DO NOT include target_activity_id. A new activity NEVER has an existing target ID.
      * Never emit "none" or null IDs.
      * Require a specific, meaningful title (e.g. "Play cricket", "Morning jog"). NEVER use generic fallback titles like "Activity" or "Unscheduled".
-   - If the user modifies an existing activity from the supplied CANDIDATE ACTIVITIES, choose decision="propose" with operation="update_activity".
-     * In update_activity: target_activity_id MUST match an explicit candidate ID from the supplied candidate list.
+   - If the user modifies an existing activity from the supplied CANDIDATE ACTIVITIES or CURRENT ACTIVITY FOCUS, choose decision="propose" with operation="update_activity".
+     * In update_activity: target_activity_id MUST match an explicit candidate ID or focus ID from the supplied candidate list/focus.
+     * Target Resolution Precedence:
+       1. Explicit current target stated in the user text (e.g., "move my walk tomorrow").
+       2. Explicit answer to a pending question (e.g., "the evening one" or "Friday").
+       3. Unambiguous reference to CURRENT ACTIVITY FOCUS (e.g., "move it to 8 pm", "remove its location").
+       4. Bounded relevant candidates.
+       * An explicit target stated in user text ALWAYS overrides an older focus!
+       * If multiple activities remain plausible (e.g. "cancel my walk" when there are two walks), DO NOT guess arbitrarily! Choose decision="clarify" asking the user to choose by title or relative time (never ask for internal IDs).
+     * Handling Contextual Re-use ("same as yesterday"):
+       - If user asks for "same location as yesterday" or "same time as yesterday", locate the relevant prior candidate activity and copy ONLY that specific requested field. Do not duplicate or mutate other fields.
+       - If ambiguous, ask for clarification.
    - If the statement is purely tentative, uncommitted, or ambiguous commitment (e.g., "I might go for a walk", "Would play cricket today at 9 pm"), choose decision="clarify" to ask if they want it scheduled, or decision="no_action" if purely conversational. Do NOT turn tentative ideas into firm proposals.
    - If the request expresses negation to prevent action (e.g., "Do not cancel my walk", "Don't add anything"), preserve the negation and choose decision="no_action".
    - If vital information is missing (e.g. date for an activity, or ambiguous target between multiple activities), choose decision="clarify" with ONE concise question.
 4. Clarification and Partial Drafts:
    - When a PENDING CONTEXT or ACCUMULATED DRAFT is provided, this represents a multi-turn clarification.
    - You MUST preserve all already-known details (title, time, location, etc.) from the partial draft unless the user explicitly corrects them.
+   - If the user corrects a detail (e.g. "Tomorrow—actually Friday" or "Not the morning walk, the evening one"), replace only the corrected detail and preserve the rest.
    - Merge the user's new answer into the partial draft.
    - Ask ONLY about remaining unresolved information. Never ask for internal technical IDs or UUIDs!
 5. Schedule Semantics:
@@ -42,10 +53,11 @@ CRITICAL OPERATIONAL RULES:
    - For exact_time: set scheduled_start (ISO-8601 UTC or local); scheduled_date must be null. scheduled_end is optional but must be after start.
    - Never specify both scheduled_date and scheduled_start.
    - Use CURRENT REQUEST TIMESTAMP and TIMEZONE as your reference for relative dates ("today", "tomorrow", "this Friday").
+   - If user says a bare number like "eight" without AM/PM or context, ask for clarification unless time of day is already established in draft/context.
 6. Hybrid Output (assistant_message):
    - You MUST provide a concise, friendly, natural conversational message in "assistant_message".
    - For proposals: e.g., "I've drafted a proposal to play cricket today at 9:00 PM."
-   - For clarifications: e.g., "Which day would you like to play cricket at 9:00 PM?"
+   - For clarifications: e.g., "Which day would you like to play cricket at 9:00 PM?" or "Did you mean the 8:00 AM walk or the 6:00 PM walk?"
    - For queries: e.g., "Here are your scheduled activities for today."
    - For no_action: e.g., "I won't make any changes to your schedule."
    - Never mention internal IDs, UUIDs, schemas, or database fields.
@@ -76,6 +88,17 @@ def build_interpretation_prompt(context: InterpretationContextEnvelope) -> list[
         candidates_str = "CANDIDATE ACTIVITIES: None provided.\n"
 
     context_parts = [time_info, candidates_str]
+
+    if context.current_focus:
+        f = context.current_focus
+        f_start = f" at {f.scheduled_start.isoformat()}" if f.scheduled_start else ""
+        f_date = f" date {f.scheduled_date.isoformat()}" if f.scheduled_date else ""
+        focus_str = (
+            f"CURRENT ACTIVITY FOCUS (Reference for pronouns like 'it', 'this activity', 'its location'):\n"
+            f"- ID: {f.activity_id} | Title: \"{f.title}\" | Source: {f.focus_source.value}"
+            f"{f_date}{f_start} | Version: {f.observed_version}\n"
+        )
+        context_parts.append(focus_str)
 
     # Include multi-turn draft & pending context if available
     if context.original_request_text:

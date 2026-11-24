@@ -55,6 +55,174 @@ class AssistantClarificationState(str, Enum):
     EXPIRED = "expired"
 
 
+class ConversationState(str, Enum):
+    ACTIVE = "active"
+    RESET = "reset"
+    EXPIRED = "expired"
+
+
+class FocusSourceEnum(str, Enum):
+    APPLIED_ACTIVITY = "applied_activity"
+    EXPLICIT_SELECTION = "explicit_selection"
+    RESOLVED_TARGET = "resolved_target"
+
+
+class Conversation(Base):
+    """
+    Represents a bounded interaction context scoped to an authenticated user
+    and verified household (Phase 3B.1).
+    A conversation owns a linear stream of bounded turns and active activity focus.
+    """
+    __tablename__ = "assistant_conversations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    household_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("households.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    actor_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), default=ConversationState.ACTIVE.value, nullable=False
+    )
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    active_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("assistant_workflows.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    timezone: Mapped[str] = mapped_column(String(100), default="UTC", nullable=False)
+    last_interaction_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+    turns: Mapped[list[ConversationTurn]] = relationship(
+        "ConversationTurn", back_populates="conversation", cascade="all, delete-orphan",
+        order_by="ConversationTurn.sequence_number"
+    )
+    focuses: Mapped[list[ActivityFocus]] = relationship(
+        "ActivityFocus", back_populates="conversation", cascade="all, delete-orphan",
+        order_by="ActivityFocus.created_at.desc()"
+    )
+
+    __table_args__ = (
+        Index("ix_assistant_conversations_actor_hh_status", "actor_user_id", "household_id", "status"),
+    )
+
+
+class ConversationTurn(Base):
+    """
+    Represents an identified, bounded turn contribution (user or assistant)
+    within a conversation (Phase 3B.1).
+    """
+    __tablename__ = "assistant_conversation_turns"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("assistant_conversations.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("assistant_workflows.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)  # "user" | "assistant" | "system"
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    structured_payload: Mapped[dict | None] = mapped_column(JSONType, nullable=True)
+    turn_metadata: Mapped[dict | None] = mapped_column(JSONType, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    conversation: Mapped[Conversation] = relationship(
+        "Conversation", back_populates="turns"
+    )
+
+    __table_args__ = (
+        Index("ix_conversation_turns_conv_seq", "conversation_id", "sequence_number"),
+    )
+
+
+class ActivityFocus(Base):
+    """
+    Backend-owned activity focus reference (Phase 3B.1).
+    Focus is a scoped reference/hint aiding interpretation, never authorization or permission.
+    """
+    __tablename__ = "assistant_activity_focuses"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("assistant_conversations.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    activity_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("activities.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    source_turn_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("assistant_conversation_turns.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    source_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("assistant_workflows.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    focus_source: Mapped[str] = mapped_column(
+        String(64), nullable=False
+    )  # e.g., "applied_activity", "explicit_selection", "resolved_target"
+    observed_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+    conversation: Mapped[Conversation] = relationship(
+        "Conversation", back_populates="focuses"
+    )
+
+    __table_args__ = (
+        Index("ix_activity_focus_conv_active", "conversation_id", "is_active"),
+    )
+
+
 class AssistantWorkflow(Base):
     __tablename__ = "assistant_workflows"
 

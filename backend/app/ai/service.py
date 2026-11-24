@@ -271,13 +271,15 @@ class InterpretationService:
                         else:
                             raw_time = raw_op.get("raw_time_expression")
 
-                        # Reconcile schedule mutual exclusivity:
-                        # If both scheduled_start and scheduled_date were emitted, exact_time takes precedence
-                        # and scheduled_date is dropped to prevent domain validation failure.
+                        # Reconcile schedule mutual exclusivity in create:
                         sched_type = raw_op.get("schedule_type")
                         cleaned_date = s_date if s_date and s_date != "none" else None
                         cleaned_start = s_start if s_start and s_start != "none" else None
-                        cleaned_end = raw_op.get("scheduled_end") if raw_op.get("scheduled_end") != "none" else None
+                        raw_end = raw_op.get("scheduled_end")
+                        if raw_end and len(str(raw_end)) == 5 and ":" in str(raw_end):
+                            cleaned_end = None
+                        else:
+                            cleaned_end = raw_end if raw_end != "none" else None
 
                         if cleaned_start is not None:
                             sched_type = "exact_time"
@@ -309,16 +311,33 @@ class InterpretationService:
                             return None, "Operation 'update_activity' requires a valid 'target_activity_id'."
 
                         raw_time = raw_op.get("raw_time_expression")
+                        s_start = raw_op.get("scheduled_start")
+                        s_date = raw_op.get("scheduled_date")
+                        cleaned_date = s_date if s_date and s_date != "none" else None
+                        cleaned_start = s_start if s_start and s_start != "none" else None
+                        raw_end = raw_op.get("scheduled_end")
+                        if raw_end and len(str(raw_end)) == 5 and ":" in str(raw_end):
+                            cleaned_end = None
+                        else:
+                            cleaned_end = raw_end if raw_end != "none" else None
+
+                        sched_type = raw_op.get("schedule_type")
+                        if cleaned_start is not None:
+                            sched_type = "exact_time"
+                            cleaned_date = None
+                        elif cleaned_date is not None:
+                            sched_type = "date_only"
+
                         cleaned_op = {
                             "operation": "update_activity",
                             "target_activity_id": t_id,
                             "title": raw_op.get("title"),
                             "description": raw_op.get("description"),
                             "location": raw_op.get("location"),
-                            "schedule_type": raw_op.get("schedule_type"),
-                            "scheduled_date": raw_op.get("scheduled_date"),
-                            "scheduled_start": raw_op.get("scheduled_start"),
-                            "scheduled_end": raw_op.get("scheduled_end"),
+                            "schedule_type": sched_type,
+                            "scheduled_date": cleaned_date,
+                            "scheduled_start": cleaned_start,
+                            "scheduled_end": cleaned_end,
                             "duration_minutes": raw_op.get("duration_minutes"),
                             "unresolved_constraints": raw_op.get("unresolved_constraints") or [],
                             "raw_time_expression": raw_time,

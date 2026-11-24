@@ -657,6 +657,32 @@ class WorkflowService:
         wf.updated_at = now
         db.flush()
 
+        # Phase 3B.1: If there is an active conversation associated with this actor & household,
+        # establish activity focus for the successfully applied activity
+        try:
+            from app.ai.conversation_service import ConversationService
+            from app.ai.models import Conversation, ConversationState, FocusSourceEnum
+            conv = db.execute(
+                select(Conversation)
+                .where(
+                    Conversation.household_id == household_id,
+                    Conversation.actor_user_id == actor.id,
+                    Conversation.status == ConversationState.ACTIVE.value,
+                )
+                .order_by(Conversation.created_at.desc())
+            ).scalars().first()
+            if conv and activity:
+                ConversationService.set_activity_focus(
+                    db=db,
+                    conversation=conv,
+                    activity=activity,
+                    focus_source=FocusSourceEnum.APPLIED_ACTIVITY,
+                    source_workflow_id=wf.id,
+                    now=now,
+                )
+        except Exception as e:
+            logger.warning(f"Could not auto-set conversation focus on apply: {e}")
+
         return ProposalApplyResponse(
             proposal_id=prop.id,
             workflow_id=wf.id,
