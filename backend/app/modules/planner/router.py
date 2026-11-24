@@ -9,15 +9,22 @@ from app.modules.identity.models import Session as DbSession
 from app.modules.identity.models import User
 from app.modules.identity.router import get_current_user_and_session, verify_csrf
 from app.modules.planner.schemas import (
+    ActivityCompleteRequest,
     ActivityListQuery,
     ActivityListResponse,
+    ActivityReopenRequest,
     ActivityResponse,
     ActivityStatusEnum,
     ManualCreateActivityRequest,
     ManualUpdateActivityRequest,
+    ProgressCorrectionRequest,
+    ProgressListResponse,
+    ProgressReportRequest,
+    ProgressReportResponse,
     SubjectTypeEnum,
 )
 from app.modules.planner.service import ActivityService
+from app.modules.planner.progress_service import ProgressService
 
 router = APIRouter(prefix="/api/v1/households/{household_id}/activities", tags=["planner-activities"])
 
@@ -127,3 +134,150 @@ def update_activity(
     db.commit()
     db.refresh(updated_activity)
     return ActivityResponse.model_validate(updated_activity)
+
+
+# -------------------------------------------------------------------------
+# Phase 3C.1 Progress Reports & Lifecycle Endpoints
+# -------------------------------------------------------------------------
+
+
+@router.post(
+    "/{activity_id}/progress",
+    response_model=ProgressReportResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def report_activity_progress(
+    household_id: uuid.UUID,
+    activity_id: uuid.UUID,
+    req: ProgressReportRequest,
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+) -> ProgressReportResponse:
+    """Record self-reported progress for an activity."""
+    user, _ = auth
+    report, is_replayed = ProgressService.report_progress(
+        db=db,
+        household_id=household_id,
+        activity_id=activity_id,
+        actor=user,
+        req=req,
+        idempotency_key=idempotency_key,
+    )
+    db.commit()
+    db.refresh(report)
+
+    if is_replayed:
+        response.status_code = status.HTTP_200_OK
+
+    return ProgressReportResponse.model_validate(report)
+
+
+@router.get(
+    "/{activity_id}/progress",
+    response_model=ProgressListResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_activity_progress_history(
+    household_id: uuid.UUID,
+    activity_id: uuid.UUID,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    db: Session = Depends(get_db),
+) -> ProgressListResponse:
+    """Retrieve progress history and computed active aggregate summary."""
+    user, _ = auth
+    return ProgressService.get_progress_history_and_summary(
+        db=db,
+        household_id=household_id,
+        activity_id=activity_id,
+        actor_id=user.id,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.patch(
+    "/{activity_id}/progress/{report_id}",
+    response_model=ProgressReportResponse,
+    status_code=status.HTTP_200_OK,
+)
+def correct_activity_progress(
+    household_id: uuid.UUID,
+    activity_id: uuid.UUID,
+    report_id: uuid.UUID,
+    req: ProgressCorrectionRequest,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ProgressReportResponse:
+    """Correct a specific progress report with optimistic concurrency protection."""
+    user, _ = auth
+    corrected_report = ProgressService.correct_progress(
+        db=db,
+        household_id=household_id,
+        activity_id=activity_id,
+        report_id=report_id,
+        actor=user,
+        req=req,
+    )
+    db.commit()
+    db.refresh(corrected_report)
+    return ProgressReportResponse.model_validate(corrected_report)
+
+
+@router.post(
+    "/{activity_id}/complete",
+    response_model=ActivityResponse,
+    status_code=status.HTTP_200_OK,
+)
+def complete_activity(
+    household_id: uuid.UUID,
+    activity_id: uuid.UUID,
+    req: ActivityCompleteRequest,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ActivityResponse:
+    """Explicitly complete an activity and establish purge eligibility."""
+    user, _ = auth
+    completed = ProgressService.complete_activity(
+        db=db,
+        household_id=household_id,
+        activity_id=activity_id,
+        actor=user,
+        req=req,
+    )
+    db.commit()
+    db.refresh(completed)
+    return ActivityResponse.model_validate(completed)
+
+
+@router.post(
+    "/{activity_id}/reopen",
+    response_model=ActivityResponse,
+    status_code=status.HTTP_200_OK,
+)
+def reopen_activity(
+    household_id: uuid.UUID,
+    activity_id: uuid.UUID,
+    req: ActivityReopenRequest,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ActivityResponse:
+    """Reopen a completed activity before purge eligibility."""
+    user, _ = auth
+    reopened = ProgressService.reopen_activity(
+        db=db,
+        household_id=household_id,
+        activity_id=activity_id,
+        actor=user,
+        req=req,
+    )
+    db.commit()
+    db.refresh(reopened)
+    return ActivityResponse.model_validate(reopened)

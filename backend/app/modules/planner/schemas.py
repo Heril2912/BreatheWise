@@ -188,8 +188,128 @@ class ActivityResponse(BaseModel):
     scheduled_start: datetime | None
     scheduled_end: datetime | None
     version: int
+    completed_at: datetime | None = None
+    purge_eligible_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+
+# -------------------------------------------------------------------------
+# Phase 3C.1 Progress & Lifecycle Schemas
+# -------------------------------------------------------------------------
+
+
+class ProgressKindEnum(str, Enum):
+    DURATION = "duration"
+    COUNT = "count"
+
+
+class ProgressUnitEnum(str, Enum):
+    MINUTES = "minutes"
+    HOURS = "hours"
+    REPETITIONS = "repetitions"
+    STEPS = "steps"
+    KM = "km"
+    METERS = "meters"
+    SESSIONS = "sessions"
+
+
+class ProgressStatusEnum(str, Enum):
+    ACTIVE = "active"
+    CORRECTED = "corrected"
+
+
+class ProgressReportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    progress_kind: ProgressKindEnum
+    amount: float = Field(..., gt=0)
+    unit: ProgressUnitEnum
+    occurrence_time: datetime | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("amount")
+    @classmethod
+    def validate_amount_finite(cls, v: float) -> float:
+        if v <= 0 or v > 1000000:
+            raise ValueError("Progress amount must be positive and bounded (<= 1,000,000).")
+        return round(v, 2)
+
+
+class ProgressCorrectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(..., ge=1, description="Expected version of the progress report to correct")
+    amount: float = Field(..., gt=0)
+    unit: ProgressUnitEnum
+    occurrence_time: datetime | None = None
+    note: str | None = Field(default=None, max_length=500)
+    correction_reason: str | None = Field(default=None, max_length=500)
+
+    @field_validator("amount")
+    @classmethod
+    def validate_amount_finite(cls, v: float) -> float:
+        if v <= 0 or v > 1000000:
+            raise ValueError("Progress amount must be positive and bounded (<= 1,000,000).")
+        return round(v, 2)
+
+
+class ProgressReportResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    activity_id: uuid.UUID
+    household_id: uuid.UUID
+    actor_user_id: uuid.UUID
+    progress_kind: ProgressKindEnum
+    amount: float
+    unit: ProgressUnitEnum
+    occurrence_time: datetime
+    note: str | None = None
+    status: ProgressStatusEnum
+    version: int
+    correction_of_id: uuid.UUID | None = None
+    corrected_by_id: uuid.UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProgressSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    activity_id: uuid.UUID
+    total_duration_minutes: float = 0.0
+    total_count: float = 0.0
+    count_unit: str | None = None
+    active_reports_count: int = 0
+    is_completed: bool = False
+    completed_at: datetime | None = None
+
+
+class ProgressListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    activity_id: uuid.UUID
+    summary: ProgressSummary
+    reports: list[ProgressReportResponse]
+    total_count: int
+
+
+class ActivityCompleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(..., ge=1, description="Expected activity version")
+    completion_time: datetime | None = Field(default=None, description="Optional occurrence instant")
+
+
+class ActivityReopenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(..., ge=1, description="Expected activity version")
+    target_status: ActivityStatusEnum = Field(
+        default=ActivityStatusEnum.PLANNED,
+        description="Target status upon reopening (planned or in_progress)",
+    )
 
 
 class ActivityListQuery(BaseModel):

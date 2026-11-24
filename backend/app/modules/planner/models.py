@@ -29,6 +29,26 @@ class ActivityStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
+class ProgressKind(str, Enum):
+    DURATION = "duration"
+    COUNT = "count"
+
+
+class ProgressUnit(str, Enum):
+    MINUTES = "minutes"
+    HOURS = "hours"
+    REPETITIONS = "repetitions"
+    STEPS = "steps"
+    KM = "km"
+    METERS = "meters"
+    SESSIONS = "sessions"
+
+
+class ProgressStatus(str, Enum):
+    ACTIVE = "active"
+    CORRECTED = "corrected"
+
+
 class SubjectType(str, Enum):
     ADULT = "adult"
     CHILD = "child"
@@ -95,6 +115,14 @@ class Activity(Base):
     # Optimistic concurrency version
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
+    # Phase 3C.1 Lifecycle timestamps
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    purge_eligible_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -109,6 +137,12 @@ class Activity(Base):
     subject_child = relationship("ChildProfile", foreign_keys=[subject_child_id])
     events: Mapped[list[ActivityEvent]] = relationship(
         "ActivityEvent", back_populates="activity", cascade="all, delete-orphan"
+    )
+    progress_reports: Mapped[list[ActivityProgressReport]] = relationship(
+        "ActivityProgressReport",
+        back_populates="activity",
+        cascade="all, delete-orphan",
+        order_by="ActivityProgressReport.created_at.desc()",
     )
 
     __table_args__ = (
@@ -200,4 +234,77 @@ class ActivityIdempotency(Base):
             "idempotency_key",
             name="uq_activity_idempotency_scope",
         ),
+    )
+
+
+class ActivityProgressReport(Base):
+    """
+    Domain-owned progress report entity (Phase 3C.1).
+    Self-reported amount/duration for an activity, distinct from lifecycle status or measured telemetry.
+    Supports immutable correction chaining via corrected_by_id and correction_of_id.
+    """
+    __tablename__ = "activity_progress_reports"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    activity_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("activities.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    household_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("households.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    actor_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+
+    progress_kind: Mapped[str] = mapped_column(
+        String(32), nullable=False
+    )  # e.g. "duration", "count"
+    amount: Mapped[float] = mapped_column(nullable=False)
+    unit: Mapped[str] = mapped_column(String(32), nullable=False)  # e.g. "minutes", "repetitions"
+    occurrence_time: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    status: Mapped[str] = mapped_column(
+        String(32), default=ProgressStatus.ACTIVE.value, nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+
+    correction_of_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("activity_progress_reports.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    corrected_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("activity_progress_reports.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+    activity: Mapped[Activity] = relationship("Activity", back_populates="progress_reports")
+    actor = relationship("User", foreign_keys=[actor_user_id])
+    household = relationship("Household", foreign_keys=[household_id])
+
+    __table_args__ = (
+        Index("ix_progress_reports_activity_status", "activity_id", "status"),
+        Index("ix_progress_reports_household_actor", "household_id", "actor_user_id"),
     )

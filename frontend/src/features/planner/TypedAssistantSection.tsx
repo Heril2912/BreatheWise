@@ -14,7 +14,13 @@ import {
   type SavedActivity,
   type CreateActivityPreview,
   type UpdateActivityPreview,
+  type ReportProgressPreview,
+  type CorrectProgressPreview,
+  type CompleteActivityPreview,
+  type ReopenActivityPreview,
   type ConversationStateOut,
+  getActivityProgress,
+  type ProgressListResponse,
 } from '../../api/assistant'
 import { ApiError } from '../../api/client'
 import './TypedAssistantSection.css'
@@ -51,10 +57,34 @@ export function TypedAssistantSection({
   const [generalError, setGeneralError] = useState<string | null>(null)
   const [saveUnknownState, setSaveUnknownState] = useState<boolean>(false)
 
+  // Progress inspection handler
+  const handleInspectProgress = async (actId: string) => {
+    if (inspectingActivityId === actId) {
+      setInspectingActivityId(null)
+      setProgressDetails(null)
+      return
+    }
+    setInspectingActivityId(actId)
+    setIsLoadingProgress(true)
+    try {
+      const data = await getActivityProgress(householdId, actId)
+      setProgressDetails(data)
+    } catch (err) {
+      setGeneralError(err instanceof Error ? err.message : 'Failed to load progress details.')
+    } finally {
+      setIsLoadingProgress(false)
+    }
+  }
+
   // Activities inspection drawer
   const [showActivities, setShowActivities] = useState(false)
   const [activitiesList, setActivitiesList] = useState<SavedActivity[]>([])
   const [isLoadingActivities, setIsLoadingActivities] = useState(false)
+
+  // Progress inspection state
+  const [inspectingActivityId, setInspectingActivityId] = useState<string | null>(null)
+  const [progressDetails, setProgressDetails] = useState<ProgressListResponse | null>(null)
+  const [isLoadingProgress, setIsLoadingProgress] = useState(false)
 
   // Manual fallback create modal/form state
   const [showManualCreate, setShowManualCreate] = useState(false)
@@ -556,9 +586,12 @@ export function TypedAssistantSection({
                 <div>
                   <span className="assistant-badge badge-review">Pending Review</span>
                   <span style={{ fontSize: '0.8125rem', fontWeight: 600, marginLeft: '0.5rem' }}>
-                    {activeResponse.operation.operation === 'create_activity'
-                      ? 'New Activity Proposal'
-                      : 'Edit Activity Proposal'}
+                    {activeResponse.operation.operation === 'create_activity' && 'New Activity Proposal'}
+                    {activeResponse.operation.operation === 'update_activity' && 'Edit Activity Proposal'}
+                    {activeResponse.operation.operation === 'report_progress' && 'Report Progress Proposal'}
+                    {activeResponse.operation.operation === 'correct_progress' && 'Correct Progress Proposal'}
+                    {activeResponse.operation.operation === 'complete_activity' && 'Complete Activity Proposal'}
+                    {activeResponse.operation.operation === 'reopen_activity' && 'Reopen Activity Proposal'}
                   </span>
                 </div>
                 <span style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
@@ -579,6 +612,22 @@ export function TypedAssistantSection({
 
               {activeResponse.operation.operation === 'update_activity' && (
                 <UpdateProposalView preview={activeResponse.operation} timezone={householdTimezone} />
+              )}
+
+              {activeResponse.operation.operation === 'report_progress' && (
+                <ReportProgressProposalView preview={activeResponse.operation} timezone={householdTimezone} />
+              )}
+
+              {activeResponse.operation.operation === 'correct_progress' && (
+                <CorrectProgressProposalView preview={activeResponse.operation} timezone={householdTimezone} />
+              )}
+
+              {activeResponse.operation.operation === 'complete_activity' && (
+                <CompleteActivityProposalView preview={activeResponse.operation} timezone={householdTimezone} />
+              )}
+
+              {activeResponse.operation.operation === 'reopen_activity' && (
+                <ReopenActivityProposalView preview={activeResponse.operation} timezone={householdTimezone} />
               )}
 
               {/* Actions */}
@@ -804,6 +853,14 @@ export function TypedAssistantSection({
                     <span className="assistant-badge" style={{ background: '#e2ede8', color: '#163329' }}>
                       v{act.version}
                     </span>
+                    <button
+                      type="button"
+                      className="assistant-btn-secondary"
+                      style={{ fontSize: '0.75rem', padding: '0.2rem 0.4rem', marginLeft: '0.5rem' }}
+                      onClick={() => handleInspectProgress(act.id)}
+                    >
+                      {inspectingActivityId === act.id ? 'Hide Progress' : 'Progress'}
+                    </button>
                     <div style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)', marginTop: '0.2rem' }}>
                       {act.scheduled_date
                         ? `Date: ${act.scheduled_date}`
@@ -816,6 +873,58 @@ export function TypedAssistantSection({
               ))
             )}
           </div>
+
+          {/* Progress Details Inspection Modal/Section */}
+          {inspectingActivityId && (
+            <div style={{ marginTop: '1rem', padding: '0.75rem', background: 'var(--color-warm-muted)', borderRadius: 4, border: '1px solid var(--color-warm-border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h4 style={{ margin: 0, fontSize: '0.875rem' }}>Progress & Lifecycle Summary</h4>
+                <button
+                  type="button"
+                  className="assistant-btn-secondary"
+                  style={{ fontSize: '0.75rem', padding: '0.15rem 0.35rem' }}
+                  onClick={() => {
+                    setInspectingActivityId(null)
+                    setProgressDetails(null)
+                  }}
+                >
+                  Close
+                </button>
+              </div>
+
+              {isLoadingProgress ? (
+                <p style={{ fontSize: '0.8125rem', color: 'var(--color-ink-muted)' }}>Loading progress data...</p>
+              ) : progressDetails ? (
+                <div style={{ marginTop: '0.5rem', fontSize: '0.8125rem' }}>
+                  <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+                    <div>Total Duration: <strong>{progressDetails.summary.total_duration_minutes} mins</strong></div>
+                    <div>Total Count: <strong>{progressDetails.summary.total_count} {progressDetails.summary.count_unit || ''}</strong></div>
+                    <div>Active Reports: <strong>{progressDetails.summary.active_reports_count}</strong></div>
+                    <div>Status: <strong>{progressDetails.summary.is_completed ? 'Completed' : 'Active'}</strong></div>
+                  </div>
+
+                  <h5 style={{ margin: '0.5rem 0 0.25rem 0', fontSize: '0.75rem', textTransform: 'uppercase' }}>Reports History ({progressDetails.reports.length})</h5>
+                  {progressDetails.reports.length === 0 ? (
+                    <p style={{ fontStyle: 'italic', color: 'var(--color-ink-muted)', margin: 0 }}>No progress reports recorded yet.</p>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                      {progressDetails.reports.map((r) => (
+                        <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.25rem', background: '#fff', borderRadius: 3, border: '1px solid var(--color-warm-border)', fontSize: '0.75rem' }}>
+                          <div>
+                            <strong>+{r.amount} {r.unit}</strong> ({r.progress_kind}) {r.note ? `— "${r.note}"` : ''}
+                          </div>
+                          <div>
+                            <span className={`assistant-badge ${r.status === 'active' ? 'badge-review' : 'badge-rejected'}`}>{r.status}</span>
+                            <span style={{ color: 'var(--color-ink-muted)', marginLeft: '0.5rem' }}>v{r.version}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          )}
         </div>
       )}
     </section>
@@ -942,6 +1051,195 @@ function UpdateProposalView({
             </td>
           </tr>
         ))}
+      </tbody>
+    </table>
+  )
+}
+
+function ReportProgressProposalView({
+  preview,
+  timezone,
+}: {
+  preview: ReportProgressPreview
+  timezone: string
+}) {
+  return (
+    <table className="assistant-diff-table">
+      <tbody>
+        <tr>
+          <th>Target Activity</th>
+          <td>
+            <strong>{preview.activity_title}</strong>{' '}
+            <span style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+              (v{preview.target_version})
+            </span>
+          </td>
+        </tr>
+        <tr>
+          <th>Progress Kind</th>
+          <td style={{ textTransform: 'capitalize' }}>{preview.progress_kind}</td>
+        </tr>
+        <tr>
+          <th>Self-Reported Amount</th>
+          <td>
+            <strong style={{ color: '#16a34a' }}>
+              +{preview.amount} {preview.unit}
+            </strong>
+          </td>
+        </tr>
+        <tr>
+          <th>Current &rarr; Projected Total</th>
+          <td>
+            {preview.progress_kind === 'duration' ? (
+              <span>
+                {preview.current_total_duration} mins &rarr;{' '}
+                <strong style={{ color: '#16a34a' }}>{preview.new_total_duration} mins</strong>
+              </span>
+            ) : (
+              <span>
+                {preview.current_total_count} {preview.unit} &rarr;{' '}
+                <strong style={{ color: '#16a34a' }}>
+                  {preview.new_total_count} {preview.unit}
+                </strong>
+              </span>
+            )}
+          </td>
+        </tr>
+        {preview.note && (
+          <tr>
+            <th>Note</th>
+            <td>{preview.note}</td>
+          </tr>
+        )}
+        <tr>
+          <th>Occurrence Time</th>
+          <td>
+            {new Date(preview.occurrence_time).toLocaleTimeString()} ({timezone})
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  )
+}
+
+function CorrectProgressProposalView({
+  preview,
+}: {
+  preview: CorrectProgressPreview
+  timezone?: string
+}) {
+  return (
+    <table className="assistant-diff-table">
+      <tbody>
+        <tr>
+          <th>Target Activity</th>
+          <td>
+            <strong>{preview.activity_title}</strong>
+          </td>
+        </tr>
+        <tr>
+          <th>Correction Of Report</th>
+          <td>
+            <code>{preview.target_report_id}</code> (v{preview.report_expected_version})
+          </td>
+        </tr>
+        <tr>
+          <th>Report Amount</th>
+          <td>
+            <span className="assistant-diff-old">
+              {preview.original_amount} {preview.unit}
+            </span>{' '}
+            &rarr;{' '}
+            <span className="assistant-diff-new">
+              {preview.corrected_amount} {preview.unit}
+            </span>
+          </td>
+        </tr>
+        <tr>
+          <th>Projected New Total</th>
+          <td>
+            {preview.progress_kind === 'duration' ? (
+              <strong>{preview.new_total_duration} mins</strong>
+            ) : (
+              <strong>
+                {preview.new_total_count} {preview.unit}
+              </strong>
+            )}
+          </td>
+        </tr>
+        {preview.correction_reason && (
+          <tr>
+            <th>Reason</th>
+            <td>{preview.correction_reason}</td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  )
+}
+
+function CompleteActivityProposalView({
+  preview,
+  timezone,
+}: {
+  preview: CompleteActivityPreview
+  timezone: string
+}) {
+  return (
+    <table className="assistant-diff-table">
+      <tbody>
+        <tr>
+          <th>Target Activity</th>
+          <td>
+            <strong>{preview.activity_title}</strong>{' '}
+            <span style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+              (v{preview.target_version})
+            </span>
+          </td>
+        </tr>
+        <tr>
+          <th>Status Transition</th>
+          <td>
+            <span className="assistant-diff-old">[{preview.previous_status}]</span> &rarr;{' '}
+            <span className="assistant-diff-new">[completed]</span>
+          </td>
+        </tr>
+        <tr>
+          <th>Completion Time</th>
+          <td>
+            {new Date(preview.completion_time).toLocaleTimeString()} ({timezone})
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  )
+}
+
+function ReopenActivityProposalView({
+  preview,
+}: {
+  preview: ReopenActivityPreview
+  timezone?: string
+}) {
+  return (
+    <table className="assistant-diff-table">
+      <tbody>
+        <tr>
+          <th>Target Activity</th>
+          <td>
+            <strong>{preview.activity_title}</strong>{' '}
+            <span style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+              (v{preview.target_version})
+            </span>
+          </td>
+        </tr>
+        <tr>
+          <th>Status Transition</th>
+          <td>
+            <span className="assistant-diff-old">[{preview.previous_status}]</span> &rarr;{' '}
+            <span className="assistant-diff-new">[{preview.target_status}]</span>
+          </td>
+        </tr>
       </tbody>
     </table>
   )

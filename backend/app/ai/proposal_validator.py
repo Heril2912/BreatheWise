@@ -29,21 +29,36 @@ from app.ai.schemas import (
     AssistantProposeResponse,
     AssistantQueryResponse,
     CandidateActivitySummary,
+    CompleteActivityPreview,
+    CorrectProgressPreview,
     CreateActivityPreview,
     ProposalPreviewResult,
     RawClarifyDecision,
     RawNoActionDecision,
     RawProposeDecision,
+    RawProposedCompleteActivity,
+    RawProposedCorrectProgress,
     RawProposedCreateActivity,
     RawProposedOperation,
     RawProposedQueryActivities,
+    RawProposedReopenActivity,
+    RawProposedReportProgress,
     RawProposedUpdateActivity,
     RawQueryDecision,
+    ReopenActivityPreview,
+    ReportProgressPreview,
     UpdateActivityPreview,
 )
 from app.modules.households.models import ChildProfile, GuardianRelationship
 from app.modules.identity.models import User
-from app.modules.planner.models import Activity, ActivityStatus, SubjectType
+from app.modules.planner.models import (
+    Activity,
+    ActivityProgressReport,
+    ActivityStatus,
+    ProgressStatus,
+    SubjectType,
+    utc_now,
+)
 from app.modules.planner.schemas import (
     ActivityListQuery,
     ActivityStatusEnum,
@@ -53,6 +68,7 @@ from app.modules.planner.schemas import (
 )
 from app.ai.schemas import ScheduleTypeEnum
 from app.modules.planner.service import ActivityService
+from app.modules.planner.progress_service import ProgressService
 
 
 class ProposalValidationService:
@@ -143,6 +159,46 @@ class ProposalValidationService:
 
             elif isinstance(raw_op, RawProposedUpdateActivity):
                 return cls._build_update_preview(
+                    db=db,
+                    household_id=household_id,
+                    actor=actor,
+                    op=raw_op,
+                    candidate_versions=candidate_versions,
+                    assistant_message=outcome.assistant_message,
+                )
+
+            elif isinstance(raw_op, RawProposedReportProgress):
+                return cls._build_report_progress_preview(
+                    db=db,
+                    household_id=household_id,
+                    actor=actor,
+                    op=raw_op,
+                    candidate_versions=candidate_versions,
+                    assistant_message=outcome.assistant_message,
+                )
+
+            elif isinstance(raw_op, RawProposedCorrectProgress):
+                return cls._build_correct_progress_preview(
+                    db=db,
+                    household_id=household_id,
+                    actor=actor,
+                    op=raw_op,
+                    candidate_versions=candidate_versions,
+                    assistant_message=outcome.assistant_message,
+                )
+
+            elif isinstance(raw_op, RawProposedCompleteActivity):
+                return cls._build_complete_activity_preview(
+                    db=db,
+                    household_id=household_id,
+                    actor=actor,
+                    op=raw_op,
+                    candidate_versions=candidate_versions,
+                    assistant_message=outcome.assistant_message,
+                )
+
+            elif isinstance(raw_op, RawProposedReopenActivity):
+                return cls._build_reopen_activity_preview(
                     db=db,
                     household_id=household_id,
                     actor=actor,
@@ -433,4 +489,302 @@ class ProposalValidationService:
             total_matches=total_count,
             is_truncated=is_truncated,
             notice=notice,
+        )
+
+    @classmethod
+    def _build_report_progress_preview(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor: User,
+        op: RawProposedReportProgress,
+        candidate_versions: dict[uuid.UUID, int],
+        assistant_message: str | None = None,
+    ) -> AssistantInterpretationResponse:
+        current_act = db.execute(
+            select(Activity).where(
+                Activity.id == op.target_activity_id,
+                Activity.household_id == household_id,
+            )
+        ).scalar_one_or_none()
+
+        if not current_act:
+            return AssistantErrorResponse(
+                error_code="TARGET_NOT_FOUND",
+                message="Target activity not found or no longer exists in this household.",
+            )
+
+        # Check view and progress reporting permissions
+        if not ProgressService.can_report_progress(db, current_act, actor.id):
+            return AssistantErrorResponse(
+                error_code="PERMISSION_DENIED",
+                message="Not authorized to report progress on this activity.",
+            )
+
+        if current_act.status in (ActivityStatus.COMPLETED.value, ActivityStatus.CANCELLED.value):
+            return AssistantErrorResponse(
+                error_code="INVALID_STATE",
+                message=f"Cannot report progress on an activity in '{current_act.status}' state.",
+            )
+
+        # Stale version check
+        if op.target_activity_id in candidate_versions:
+            initial_version = candidate_versions[op.target_activity_id]
+            if current_act.version != initial_version:
+                return AssistantErrorResponse(
+                    error_code="STALE_CONTEXT",
+                    message=f"Target activity was modified during interpretation (current version {current_act.version} != expected {initial_version}).",
+                )
+
+        # Incompatible unit check
+        try:
+            ProgressService._validate_unit_for_kind(op.progress_kind, op.unit)
+        except Exception as exc:
+            return AssistantErrorResponse(
+                error_code="VALIDATION_FAILED",
+                message=str(getattr(exc, "detail", exc)),
+            )
+
+        # Get current progress summary
+        progress_data = ProgressService.get_progress_history_and_summary(
+            db=db,
+            household_id=household_id,
+            activity_id=current_act.id,
+            actor_id=actor.id,
+        )
+        current_summary = progress_data.summary
+
+        occ_time = op.occurrence_time or utc_now()
+
+        # Compute projected new totals
+        add_duration = op.amount if op.progress_kind.value == "duration" else 0.0
+        add_count = op.amount if op.progress_kind.value == "count" else 0.0
+
+        preview_op = ReportProgressPreview(
+            target_activity_id=current_act.id,
+            target_version=current_act.version,
+            activity_title=current_act.title,
+            progress_kind=op.progress_kind,
+            amount=op.amount,
+            unit=op.unit,
+            occurrence_time=occ_time,
+            note=op.note,
+            current_total_duration=round(current_summary.total_duration_minutes, 2),
+            current_total_count=round(current_summary.total_count, 2),
+            new_total_duration=round(current_summary.total_duration_minutes + add_duration, 2),
+            new_total_count=round(current_summary.total_count + add_count, 2),
+            evidence=op.evidence,
+        )
+
+        return ProposalPreviewResult(
+            assistant_message=assistant_message,
+            operation=preview_op,
+        )
+
+    @classmethod
+    def _build_correct_progress_preview(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor: User,
+        op: RawProposedCorrectProgress,
+        candidate_versions: dict[uuid.UUID, int],
+        assistant_message: str | None = None,
+    ) -> AssistantInterpretationResponse:
+        current_act = db.execute(
+            select(Activity).where(
+                Activity.id == op.target_activity_id,
+                Activity.household_id == household_id,
+            )
+        ).scalar_one_or_none()
+
+        if not current_act:
+            return AssistantErrorResponse(
+                error_code="TARGET_NOT_FOUND",
+                message="Target activity not found or no longer exists in this household.",
+            )
+
+        if not ProgressService.can_report_progress(db, current_act, actor.id):
+            return AssistantErrorResponse(
+                error_code="PERMISSION_DENIED",
+                message="Not authorized to correct progress on this activity.",
+            )
+
+        # Find the active progress report to correct
+        progress_data = ProgressService.get_progress_history_and_summary(
+            db=db,
+            household_id=household_id,
+            activity_id=current_act.id,
+            actor_id=actor.id,
+        )
+        reports = progress_data.reports
+        current_summary = progress_data.summary
+        active_reports = [r for r in reports if r.status.value == "active"]
+
+        if not active_reports:
+            return AssistantErrorResponse(
+                error_code="NO_ACTIVE_REPORTS",
+                message="No active progress reports found on this activity to correct.",
+            )
+
+        target_report = None
+        if op.target_report_id:
+            for r in active_reports:
+                if r.id == op.target_report_id:
+                    target_report = r
+                    break
+            if not target_report:
+                return AssistantErrorResponse(
+                    error_code="REPORT_NOT_FOUND",
+                    message="Specified target progress report not found or already corrected.",
+                )
+        else:
+            # Default to most recent active report
+            target_report = active_reports[0]
+
+        # Incompatible unit check
+        try:
+            ProgressService._validate_unit_for_kind(target_report.progress_kind, op.unit)
+        except Exception as exc:
+            return AssistantErrorResponse(
+                error_code="VALIDATION_FAILED",
+                message=str(getattr(exc, "detail", exc)),
+            )
+
+        # Compute projected new totals replacing target_report.amount with op.amount
+        old_dur = target_report.amount if target_report.progress_kind == "duration" else 0.0
+        new_dur = op.amount if target_report.progress_kind == "duration" else 0.0
+        old_cnt = target_report.amount if target_report.progress_kind == "count" else 0.0
+        new_cnt = op.amount if target_report.progress_kind == "count" else 0.0
+
+        new_total_dur = max(0.0, current_summary.total_duration_minutes - old_dur + new_dur)
+        new_total_cnt = max(0.0, current_summary.total_count - old_cnt + new_cnt)
+
+        preview_op = CorrectProgressPreview(
+            target_activity_id=current_act.id,
+            target_version=current_act.version,
+            target_report_id=target_report.id,
+            report_expected_version=target_report.version,
+            activity_title=current_act.title,
+            progress_kind=target_report.progress_kind,
+            original_amount=round(target_report.amount, 2),
+            corrected_amount=round(op.amount, 2),
+            unit=op.unit,
+            occurrence_time=op.occurrence_time or target_report.occurrence_time,
+            correction_reason=op.correction_reason,
+            new_total_duration=round(new_total_dur, 2),
+            new_total_count=round(new_total_cnt, 2),
+            evidence=op.evidence,
+        )
+
+        return ProposalPreviewResult(
+            assistant_message=assistant_message,
+            operation=preview_op,
+        )
+
+    @classmethod
+    def _build_complete_activity_preview(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor: User,
+        op: RawProposedCompleteActivity,
+        candidate_versions: dict[uuid.UUID, int],
+        assistant_message: str | None = None,
+    ) -> AssistantInterpretationResponse:
+        current_act = db.execute(
+            select(Activity).where(
+                Activity.id == op.target_activity_id,
+                Activity.household_id == household_id,
+            )
+        ).scalar_one_or_none()
+
+        if not current_act:
+            return AssistantErrorResponse(
+                error_code="TARGET_NOT_FOUND",
+                message="Target activity not found or no longer exists in this household.",
+            )
+
+        if not ProgressService.can_report_progress(db, current_act, actor.id):
+            return AssistantErrorResponse(
+                error_code="PERMISSION_DENIED",
+                message="Not authorized to complete this activity.",
+            )
+
+        if current_act.status == ActivityStatus.COMPLETED.value:
+            return AssistantErrorResponse(
+                error_code="ALREADY_COMPLETED",
+                message="Activity is already completed.",
+            )
+        if current_act.status == ActivityStatus.CANCELLED.value:
+            return AssistantErrorResponse(
+                error_code="INVALID_STATE",
+                message="Cannot complete a cancelled activity.",
+            )
+
+        completion_time = op.completion_time or utc_now()
+
+        preview_op = CompleteActivityPreview(
+            target_activity_id=current_act.id,
+            target_version=current_act.version,
+            activity_title=current_act.title,
+            completion_time=completion_time,
+            previous_status=ActivityStatusEnum(current_act.status),
+            evidence=op.evidence,
+        )
+
+        return ProposalPreviewResult(
+            assistant_message=assistant_message,
+            operation=preview_op,
+        )
+
+    @classmethod
+    def _build_reopen_activity_preview(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor: User,
+        op: RawProposedReopenActivity,
+        candidate_versions: dict[uuid.UUID, int],
+        assistant_message: str | None = None,
+    ) -> AssistantInterpretationResponse:
+        current_act = db.execute(
+            select(Activity).where(
+                Activity.id == op.target_activity_id,
+                Activity.household_id == household_id,
+            )
+        ).scalar_one_or_none()
+
+        if not current_act:
+            return AssistantErrorResponse(
+                error_code="TARGET_NOT_FOUND",
+                message="Target activity not found or no longer exists in this household.",
+            )
+
+        if not ProgressService.can_report_progress(db, current_act, actor.id):
+            return AssistantErrorResponse(
+                error_code="PERMISSION_DENIED",
+                message="Not authorized to reopen this activity.",
+            )
+
+        if current_act.status != ActivityStatus.COMPLETED.value:
+            return AssistantErrorResponse(
+                error_code="INVALID_STATE",
+                message=f"Only completed activities can be reopened (current status is '{current_act.status}').",
+            )
+
+        target_status = op.target_status if op.target_status in (ActivityStatusEnum.PLANNED, ActivityStatusEnum.IN_PROGRESS) else ActivityStatusEnum.PLANNED
+
+        preview_op = ReopenActivityPreview(
+            target_activity_id=current_act.id,
+            target_version=current_act.version,
+            activity_title=current_act.title,
+            target_status=target_status,
+            previous_status=ActivityStatusEnum(current_act.status),
+            evidence=op.evidence,
+        )
+
+        return ProposalPreviewResult(
+            assistant_message=assistant_message,
+            operation=preview_op,
         )

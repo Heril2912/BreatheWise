@@ -39,23 +39,34 @@ from app.ai.schemas import (
     AssistantProposeResponse,
     AssistantQueryResponse,
     CandidateActivitySummary,
+    CompleteActivityPreview,
+    CorrectProgressPreview,
     CreateActivityPreview,
     InterpretationContextEnvelope,
     ProposalApplyResponse,
     ProposalRejectResponse,
+    ReopenActivityPreview,
+    ReportProgressPreview,
     UpdateActivityPreview,
     ValidatedPreviewOperation,
 )
 from app.core.config import settings
 from app.modules.identity.models import User
-from app.modules.planner.models import Activity
+from app.modules.planner.models import Activity, ActivityProgressReport, ActivityStatus, ProgressStatus
 from app.modules.planner.schemas import (
+    ActivityCompleteRequest,
+    ActivityReopenRequest,
     ActivityStatusEnum,
     ManualCreateActivityRequest,
     ManualUpdateActivityRequest,
+    ProgressCorrectionRequest,
+    ProgressKindEnum,
+    ProgressReportRequest,
+    ProgressUnitEnum,
     SubjectTypeEnum,
 )
 from app.modules.planner.service import ActivityService
+from app.modules.planner.progress_service import ProgressService
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +284,71 @@ class WorkflowService:
             before_state = operation.before_state
             proposed_changes = operation.proposed_changes
             clear_fields = operation.clear_fields
+            evidence = [ev.model_dump() for ev in operation.evidence]
+        elif isinstance(operation, ReportProgressPreview):
+            op_name = "report_progress"
+            target_activity_id = operation.target_activity_id
+            target_version = operation.target_version
+            before_state = {
+                "activity_title": operation.activity_title,
+                "current_total_duration": operation.current_total_duration,
+                "current_total_count": operation.current_total_count,
+            }
+            proposed_changes = {
+                "progress_kind": operation.progress_kind.value,
+                "amount": operation.amount,
+                "unit": operation.unit.value,
+                "occurrence_time": operation.occurrence_time.isoformat(),
+                "note": operation.note,
+                "new_total_duration": operation.new_total_duration,
+                "new_total_count": operation.new_total_count,
+            }
+            evidence = [ev.model_dump() for ev in operation.evidence]
+        elif isinstance(operation, CorrectProgressPreview):
+            op_name = "correct_progress"
+            target_activity_id = operation.target_activity_id
+            target_version = operation.target_version
+            before_state = {
+                "activity_title": operation.activity_title,
+                "target_report_id": str(operation.target_report_id),
+                "original_amount": operation.original_amount,
+                "report_expected_version": operation.report_expected_version,
+            }
+            proposed_changes = {
+                "target_report_id": str(operation.target_report_id),
+                "report_expected_version": operation.report_expected_version,
+                "progress_kind": operation.progress_kind.value,
+                "amount": operation.corrected_amount,
+                "unit": operation.unit.value,
+                "occurrence_time": operation.occurrence_time.isoformat(),
+                "correction_reason": operation.correction_reason,
+                "new_total_duration": operation.new_total_duration,
+                "new_total_count": operation.new_total_count,
+            }
+            evidence = [ev.model_dump() for ev in operation.evidence]
+        elif isinstance(operation, CompleteActivityPreview):
+            op_name = "complete_activity"
+            target_activity_id = operation.target_activity_id
+            target_version = operation.target_version
+            before_state = {
+                "activity_title": operation.activity_title,
+                "previous_status": operation.previous_status.value,
+            }
+            proposed_changes = {
+                "completion_time": operation.completion_time.isoformat(),
+            }
+            evidence = [ev.model_dump() for ev in operation.evidence]
+        elif isinstance(operation, ReopenActivityPreview):
+            op_name = "reopen_activity"
+            target_activity_id = operation.target_activity_id
+            target_version = operation.target_version
+            before_state = {
+                "activity_title": operation.activity_title,
+                "previous_status": operation.previous_status.value,
+            }
+            proposed_changes = {
+                "target_status": operation.target_status.value,
+            }
             evidence = [ev.model_dump() for ev in operation.evidence]
         else:
             raise ValueError(f"Unsupported preview operation type {type(operation)}")
@@ -640,6 +716,202 @@ class WorkflowService:
                 actor=actor,
                 activity_id=target_act.id,
                 req=update_req,
+            )
+            applied_activity_id = activity.id
+
+        elif prop.operation == "report_progress":
+            if not prop.target_activity_id or prop.target_version is None:
+                raise HTTPException(
+                    status_code=422, detail="Report progress proposal is missing target activity reference or expected version."
+                )
+
+            target_act = db.execute(
+                select(Activity)
+                .where(
+                    Activity.id == prop.target_activity_id,
+                    Activity.household_id == household_id,
+                )
+                .with_for_update()
+            ).scalar_one_or_none()
+
+            if not target_act:
+                raise HTTPException(
+                    status_code=404, detail="Target activity no longer exists."
+                )
+
+            if target_act.version != prop.target_version:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Target activity was modified since proposal review (expected version {prop.target_version}, current is {target_act.version}).",
+                )
+
+            pc = prop.proposed_changes
+            try:
+                occ_dt = datetime.fromisoformat(pc["occurrence_time"]) if pc.get("occurrence_time") else None
+                report_req = ProgressReportRequest(
+                    progress_kind=ProgressKindEnum(pc["progress_kind"]),
+                    amount=pc["amount"],
+                    unit=ProgressUnitEnum(pc["unit"]),
+                    occurrence_time=occ_dt,
+                    note=pc.get("note"),
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=422, detail=f"Domain validation failed on progress report: {str(exc)}"
+                )
+
+            # Apply via ProgressService.report_progress
+            report, _ = ProgressService.report_progress(
+                db=db,
+                household_id=household_id,
+                activity_id=target_act.id,
+                actor=actor,
+                req=report_req,
+            )
+            applied_activity_id = target_act.id
+            activity = target_act
+
+        elif prop.operation == "correct_progress":
+            if not prop.target_activity_id or prop.target_version is None:
+                raise HTTPException(
+                    status_code=422, detail="Correct progress proposal is missing target activity reference or expected version."
+                )
+
+            target_act = db.execute(
+                select(Activity)
+                .where(
+                    Activity.id == prop.target_activity_id,
+                    Activity.household_id == household_id,
+                )
+                .with_for_update()
+            ).scalar_one_or_none()
+
+            if not target_act:
+                raise HTTPException(
+                    status_code=404, detail="Target activity no longer exists."
+                )
+
+            if target_act.version != prop.target_version:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Target activity was modified since proposal review (expected version {prop.target_version}, current is {target_act.version}).",
+                )
+
+            pc = prop.proposed_changes
+            target_report_id_str = pc.get("target_report_id")
+            if not target_report_id_str:
+                raise HTTPException(status_code=422, detail="Missing target_report_id for correction.")
+            target_report_id = uuid.UUID(target_report_id_str)
+
+            try:
+                occ_dt = datetime.fromisoformat(pc["occurrence_time"]) if pc.get("occurrence_time") else None
+                correction_req = ProgressCorrectionRequest(
+                    expected_version=pc.get("report_expected_version", 1),
+                    amount=pc["amount"],
+                    unit=ProgressUnitEnum(pc["unit"]),
+                    occurrence_time=occ_dt,
+                    note=pc.get("note"),
+                    correction_reason=pc.get("correction_reason"),
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=422, detail=f"Domain validation failed on progress correction: {str(exc)}"
+                )
+
+            # Apply via ProgressService.correct_progress
+            new_report = ProgressService.correct_progress(
+                db=db,
+                household_id=household_id,
+                activity_id=target_act.id,
+                report_id=target_report_id,
+                actor=actor,
+                req=correction_req,
+            )
+            applied_activity_id = target_act.id
+            activity = target_act
+
+        elif prop.operation == "complete_activity":
+            if not prop.target_activity_id or prop.target_version is None:
+                raise HTTPException(
+                    status_code=422, detail="Complete activity proposal is missing target activity reference or expected version."
+                )
+
+            target_act = db.execute(
+                select(Activity)
+                .where(
+                    Activity.id == prop.target_activity_id,
+                    Activity.household_id == household_id,
+                )
+                .with_for_update()
+            ).scalar_one_or_none()
+
+            if not target_act:
+                raise HTTPException(
+                    status_code=404, detail="Target activity no longer exists."
+                )
+
+            if target_act.version != prop.target_version:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Target activity was modified since proposal review (expected version {prop.target_version}, current is {target_act.version}).",
+                )
+
+            pc = prop.proposed_changes
+            comp_dt = datetime.fromisoformat(pc["completion_time"]) if pc.get("completion_time") else None
+            complete_req = ActivityCompleteRequest(
+                expected_version=prop.target_version,
+                completion_time=comp_dt,
+            )
+
+            # Apply via ProgressService.complete_activity
+            activity = ProgressService.complete_activity(
+                db=db,
+                household_id=household_id,
+                activity_id=target_act.id,
+                actor=actor,
+                req=complete_req,
+            )
+            applied_activity_id = activity.id
+
+        elif prop.operation == "reopen_activity":
+            if not prop.target_activity_id or prop.target_version is None:
+                raise HTTPException(
+                    status_code=422, detail="Reopen activity proposal is missing target activity reference or expected version."
+                )
+
+            target_act = db.execute(
+                select(Activity)
+                .where(
+                    Activity.id == prop.target_activity_id,
+                    Activity.household_id == household_id,
+                )
+                .with_for_update()
+            ).scalar_one_or_none()
+
+            if not target_act:
+                raise HTTPException(
+                    status_code=404, detail="Target activity no longer exists."
+                )
+
+            if target_act.version != prop.target_version:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Target activity was modified since proposal review (expected version {prop.target_version}, current is {target_act.version}).",
+                )
+
+            pc = prop.proposed_changes
+            reopen_req = ActivityReopenRequest(
+                expected_version=prop.target_version,
+                target_status=ActivityStatusEnum(pc.get("target_status", "planned")),
+            )
+
+            # Apply via ProgressService.reopen_activity
+            activity = ProgressService.reopen_activity(
+                db=db,
+                household_id=household_id,
+                activity_id=target_act.id,
+                actor=actor,
+                req=reopen_req,
             )
             applied_activity_id = activity.id
         else:

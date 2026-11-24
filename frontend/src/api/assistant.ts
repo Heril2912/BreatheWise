@@ -28,6 +28,69 @@ export interface InterpretationEvidence {
   quote: string
 }
 
+export type ProgressKind = 'duration' | 'count'
+export type ProgressUnit = 'minutes' | 'hours' | 'repetitions' | 'steps' | 'km' | 'meters' | 'sessions'
+export type ProgressStatus = 'active' | 'corrected'
+
+export interface ReportProgressPreview {
+  operation: 'report_progress'
+  target_activity_id: string
+  target_version: number
+  activity_title: string
+  progress_kind: ProgressKind
+  amount: number
+  unit: ProgressUnit
+  occurrence_time: string
+  note?: string | null
+  current_total_duration: number
+  current_total_count: number
+  new_total_duration: number
+  new_total_count: number
+  evidence: InterpretationEvidence[]
+  raw_time_expression?: string | null
+}
+
+export interface CorrectProgressPreview {
+  operation: 'correct_progress'
+  target_activity_id: string
+  target_version: number
+  target_report_id: string
+  report_expected_version: number
+  activity_title: string
+  progress_kind: ProgressKind
+  original_amount: number
+  corrected_amount: number
+  unit: ProgressUnit
+  occurrence_time: string
+  correction_reason?: string | null
+  new_total_duration: number
+  new_total_count: number
+  evidence: InterpretationEvidence[]
+  raw_time_expression?: string | null
+}
+
+export interface CompleteActivityPreview {
+  operation: 'complete_activity'
+  target_activity_id: string
+  target_version: number
+  activity_title: string
+  completion_time: string
+  previous_status: ActivityStatus
+  evidence: InterpretationEvidence[]
+  raw_time_expression?: string | null
+}
+
+export interface ReopenActivityPreview {
+  operation: 'reopen_activity'
+  target_activity_id: string
+  target_version: number
+  activity_title: string
+  target_status: ActivityStatus
+  previous_status: ActivityStatus
+  evidence: InterpretationEvidence[]
+  raw_time_expression?: string | null
+}
+
 export interface CreateActivityPreview {
   operation: 'create_activity'
   title: string
@@ -60,7 +123,13 @@ export interface UpdateActivityPreview {
   evidence: InterpretationEvidence[]
 }
 
-export type ValidatedPreviewOperation = CreateActivityPreview | UpdateActivityPreview
+export type ValidatedPreviewOperation =
+  | CreateActivityPreview
+  | UpdateActivityPreview
+  | ReportProgressPreview
+  | CorrectProgressPreview
+  | CompleteActivityPreview
+  | ReopenActivityPreview
 
 export interface CandidateActivitySummary {
   id: string
@@ -387,18 +456,106 @@ export async function resetConversation(
   )
 }
 
-export async function setConversationFocus(
+export interface ProgressReportResponse {
+  id: string
+  activity_id: string
+  household_id: string
+  actor_user_id: string
+  progress_kind: ProgressKind
+  amount: number
+  unit: ProgressUnit
+  occurrence_time: string
+  note?: string | null
+  status: ProgressStatus
+  version: number
+  correction_of_id?: string | null
+  corrected_by_id?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ProgressSummary {
+  activity_id: string
+  total_duration_minutes: number
+  total_count: number
+  count_unit?: string | null
+  active_reports_count: number
+  is_completed: boolean
+  completed_at?: string | null
+}
+
+export interface ProgressListResponse {
+  activity_id: string
+  summary: ProgressSummary
+  reports: ProgressReportResponse[]
+  total_count: number
+}
+
+export async function getActivityProgress(
   householdId: string,
-  conversationId: string,
   activityId: string,
-  expectedRevision: number,
   signal?: AbortSignal
-): Promise<ConversationStateOut> {
-  return apiClient<ConversationStateOut>(
-    `/api/v1/households/${encodeURIComponent(householdId)}/assistant/conversations/${encodeURIComponent(conversationId)}/focus`,
+): Promise<ProgressListResponse> {
+  return apiClient<ProgressListResponse>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/activities/${encodeURIComponent(activityId)}/progress`,
+    {
+      method: 'GET',
+      signal,
+    }
+  )
+}
+
+export async function manualReportProgress(
+  householdId: string,
+  activityId: string,
+  payload: {
+    progress_kind: ProgressKind
+    amount: number
+    unit: ProgressUnit
+    occurrence_time?: string | null
+    note?: string | null
+  },
+  signal?: AbortSignal
+): Promise<ProgressReportResponse> {
+  return apiClient<ProgressReportResponse>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/activities/${encodeURIComponent(activityId)}/progress`,
     {
       method: 'POST',
-      body: JSON.stringify({ activity_id: activityId, expected_revision: expectedRevision }),
+      body: JSON.stringify(payload),
+      signal,
+    }
+  )
+}
+
+export async function manualCompleteActivity(
+  householdId: string,
+  activityId: string,
+  expectedVersion: number,
+  completionTime?: string,
+  signal?: AbortSignal
+): Promise<SavedActivity> {
+  return apiClient<SavedActivity>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/activities/${encodeURIComponent(activityId)}/complete`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ expected_version: expectedVersion, completion_time: completionTime }),
+      signal,
+    }
+  )
+}
+
+export async function manualReopenActivity(
+  householdId: string,
+  activityId: string,
+  expectedVersion: number,
+  targetStatus: ActivityStatus = 'planned',
+  signal?: AbortSignal
+): Promise<SavedActivity> {
+  return apiClient<SavedActivity>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/activities/${encodeURIComponent(activityId)}/reopen`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ expected_version: expectedVersion, target_status: targetStatus }),
       signal,
     }
   )

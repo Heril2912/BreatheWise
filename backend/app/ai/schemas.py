@@ -18,11 +18,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.modules.planner.schemas import (
     ActivityStatusEnum,
+    ProgressKindEnum,
+    ProgressStatusEnum,
+    ProgressUnitEnum,
     SubjectTypeEnum,
     SupportedOperationEnum,
 )
 
-INTERPRETATION_SCHEMA_VERSION = "2026-11-24.v3"
+INTERPRETATION_SCHEMA_VERSION = "2026-11-24.v4"
 
 
 class ScheduleTypeEnum(str, Enum):
@@ -208,8 +211,69 @@ class RawProposedQueryActivities(BaseModel):
     evidence: list[InterpretationEvidence] = Field(default_factory=list, max_length=10)
 
 
+class RawProposedReportProgress(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["report_progress"] = "report_progress"
+    target_activity_id: uuid.UUID
+    progress_kind: ProgressKindEnum
+    amount: float = Field(..., gt=0)
+    unit: ProgressUnitEnum
+    occurrence_time: datetime | None = None
+    note: str | None = Field(default=None, max_length=500)
+    evidence: list[InterpretationEvidence] = Field(default_factory=list, max_length=10)
+
+    @field_validator("amount")
+    @classmethod
+    def validate_amount(cls, v: float) -> float:
+        if v <= 0 or v > 1000000:
+            raise ValueError("Progress amount must be positive and bounded (<= 1,000,000).")
+        return round(v, 2)
+
+
+class RawProposedCorrectProgress(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["correct_progress"] = "correct_progress"
+    target_activity_id: uuid.UUID
+    target_report_id: uuid.UUID | None = None
+    amount: float = Field(..., gt=0)
+    unit: ProgressUnitEnum
+    occurrence_time: datetime | None = None
+    note: str | None = Field(default=None, max_length=500)
+    correction_reason: str | None = Field(default=None, max_length=500)
+    evidence: list[InterpretationEvidence] = Field(default_factory=list, max_length=10)
+
+    @field_validator("amount")
+    @classmethod
+    def validate_amount(cls, v: float) -> float:
+        if v <= 0 or v > 1000000:
+            raise ValueError("Corrected amount must be positive and bounded (<= 1,000,000).")
+        return round(v, 2)
+
+
+class RawProposedCompleteActivity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["complete_activity"] = "complete_activity"
+    target_activity_id: uuid.UUID
+    completion_time: datetime | None = None
+    evidence: list[InterpretationEvidence] = Field(default_factory=list, max_length=10)
+
+
+class RawProposedReopenActivity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["reopen_activity"] = "reopen_activity"
+    target_activity_id: uuid.UUID
+    target_status: ActivityStatusEnum = ActivityStatusEnum.PLANNED
+    evidence: list[InterpretationEvidence] = Field(default_factory=list, max_length=10)
+
+
 RawProposedOperation = Annotated[
-    RawProposedCreateActivity | RawProposedUpdateActivity | RawProposedQueryActivities,
+    RawProposedCreateActivity
+    | RawProposedUpdateActivity
+    | RawProposedQueryActivities
+    | RawProposedReportProgress
+    | RawProposedCorrectProgress
+    | RawProposedCompleteActivity
+    | RawProposedReopenActivity,
     Field(discriminator="operation"),
 ]
 
@@ -397,8 +461,76 @@ class UpdateActivityPreview(BaseModel):
     evidence: list[InterpretationEvidence] = Field(default_factory=list)
 
 
+class ReportProgressPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["report_progress"] = "report_progress"
+    target_activity_id: uuid.UUID
+    target_version: int
+    activity_title: str
+    progress_kind: ProgressKindEnum
+    amount: float
+    unit: ProgressUnitEnum
+    occurrence_time: datetime
+    note: str | None = None
+    current_total_duration: float = 0.0
+    current_total_count: float = 0.0
+    new_total_duration: float = 0.0
+    new_total_count: float = 0.0
+    evidence: list[InterpretationEvidence] = Field(default_factory=list)
+    raw_time_expression: str | None = None
+
+
+class CorrectProgressPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["correct_progress"] = "correct_progress"
+    target_activity_id: uuid.UUID
+    target_version: int
+    target_report_id: uuid.UUID
+    report_expected_version: int
+    activity_title: str
+    progress_kind: ProgressKindEnum
+    original_amount: float
+    corrected_amount: float
+    unit: ProgressUnitEnum
+    occurrence_time: datetime
+    correction_reason: str | None = None
+    new_total_duration: float = 0.0
+    new_total_count: float = 0.0
+    evidence: list[InterpretationEvidence] = Field(default_factory=list)
+    raw_time_expression: str | None = None
+
+
+class CompleteActivityPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["complete_activity"] = "complete_activity"
+    target_activity_id: uuid.UUID
+    target_version: int
+    activity_title: str
+    completion_time: datetime
+    previous_status: ActivityStatusEnum
+    evidence: list[InterpretationEvidence] = Field(default_factory=list)
+    raw_time_expression: str | None = None
+
+
+class ReopenActivityPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["reopen_activity"] = "reopen_activity"
+    target_activity_id: uuid.UUID
+    target_version: int
+    activity_title: str
+    target_status: ActivityStatusEnum
+    previous_status: ActivityStatusEnum
+    evidence: list[InterpretationEvidence] = Field(default_factory=list)
+    raw_time_expression: str | None = None
+
+
 ValidatedPreviewOperation = Annotated[
-    CreateActivityPreview | UpdateActivityPreview,
+    CreateActivityPreview
+    | UpdateActivityPreview
+    | ReportProgressPreview
+    | CorrectProgressPreview
+    | CompleteActivityPreview
+    | ReopenActivityPreview,
     Field(discriminator="operation"),
 ]
 

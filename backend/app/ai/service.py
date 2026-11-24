@@ -44,9 +44,13 @@ from app.ai.schemas import (
     RawInterpretationPayload,
     RawNoActionDecision,
     RawProposeDecision,
+    RawProposedCompleteActivity,
+    RawProposedCorrectProgress,
     RawProposedCreateActivity,
     RawProposedOperation,
     RawProposedQueryActivities,
+    RawProposedReopenActivity,
+    RawProposedReportProgress,
     RawProposedUpdateActivity,
     RawQueryDecision,
 )
@@ -345,6 +349,78 @@ class InterpretationService:
                             "evidence": raw_op.get("evidence") or [],
                         }
                         cleaned_ops.append(cleaned_op)
+                    elif op_type == "report_progress":
+                        t_id = raw_op.get("target_activity_id")
+                        if t_id is None or str(t_id).strip().lower() in ("", "none", "null"):
+                            return None, "Operation 'report_progress' requires a valid 'target_activity_id'."
+                        amount = raw_op.get("amount")
+                        if amount is None:
+                            return None, "Operation 'report_progress' requires 'amount'."
+                        unit = raw_op.get("unit")
+                        if not unit:
+                            return None, "Operation 'report_progress' requires 'unit'."
+                        p_kind = raw_op.get("progress_kind")
+                        if not p_kind:
+                            # Infer kind from unit
+                            if str(unit).lower() in ("minutes", "hours"):
+                                p_kind = "duration"
+                            else:
+                                p_kind = "count"
+                        cleaned_op = {
+                            "operation": "report_progress",
+                            "target_activity_id": t_id,
+                            "progress_kind": p_kind,
+                            "amount": float(amount),
+                            "unit": unit,
+                            "occurrence_time": raw_op.get("occurrence_time"),
+                            "note": raw_op.get("note"),
+                            "evidence": raw_op.get("evidence") or [],
+                        }
+                        cleaned_ops.append(cleaned_op)
+                    elif op_type == "correct_progress":
+                        t_id = raw_op.get("target_activity_id")
+                        if t_id is None or str(t_id).strip().lower() in ("", "none", "null"):
+                            return None, "Operation 'correct_progress' requires a valid 'target_activity_id'."
+                        amount = raw_op.get("amount")
+                        if amount is None:
+                            return None, "Operation 'correct_progress' requires 'amount'."
+                        unit = raw_op.get("unit")
+                        if not unit:
+                            return None, "Operation 'correct_progress' requires 'unit'."
+                        cleaned_op = {
+                            "operation": "correct_progress",
+                            "target_activity_id": t_id,
+                            "target_report_id": raw_op.get("target_report_id"),
+                            "amount": float(amount),
+                            "unit": unit,
+                            "occurrence_time": raw_op.get("occurrence_time"),
+                            "note": raw_op.get("note"),
+                            "correction_reason": raw_op.get("correction_reason"),
+                            "evidence": raw_op.get("evidence") or [],
+                        }
+                        cleaned_ops.append(cleaned_op)
+                    elif op_type == "complete_activity":
+                        t_id = raw_op.get("target_activity_id")
+                        if t_id is None or str(t_id).strip().lower() in ("", "none", "null"):
+                            return None, "Operation 'complete_activity' requires a valid 'target_activity_id'."
+                        cleaned_op = {
+                            "operation": "complete_activity",
+                            "target_activity_id": t_id,
+                            "completion_time": raw_op.get("completion_time"),
+                            "evidence": raw_op.get("evidence") or [],
+                        }
+                        cleaned_ops.append(cleaned_op)
+                    elif op_type == "reopen_activity":
+                        t_id = raw_op.get("target_activity_id")
+                        if t_id is None or str(t_id).strip().lower() in ("", "none", "null"):
+                            return None, "Operation 'reopen_activity' requires a valid 'target_activity_id'."
+                        cleaned_op = {
+                            "operation": "reopen_activity",
+                            "target_activity_id": t_id,
+                            "target_status": raw_op.get("target_status") or "planned",
+                            "evidence": raw_op.get("evidence") or [],
+                        }
+                        cleaned_ops.append(cleaned_op)
                     else:
                         cleaned_ops.append(raw_op)
 
@@ -422,7 +498,7 @@ class InterpretationService:
 
         if isinstance(payload, RawProposeDecision):
             for op in payload.operations:
-                if isinstance(op, RawProposedUpdateActivity):
+                if isinstance(op, (RawProposedUpdateActivity, RawProposedReportProgress, RawProposedCorrectProgress, RawProposedCompleteActivity, RawProposedReopenActivity)):
                     if op.target_activity_id not in valid_candidate_ids:
                         return (
                             f"Model referenced candidate ID '{op.target_activity_id}' "

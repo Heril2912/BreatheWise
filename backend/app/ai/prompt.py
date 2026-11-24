@@ -12,7 +12,7 @@ from app.ai.schemas import (
     InterpretationContextEnvelope,
 )
 
-INTERPRETATION_PROMPT_VERSION = "2026-11-24.v3"
+INTERPRETATION_PROMPT_VERSION = "2026-11-24.v4"
 
 SYSTEM_INSTRUCTION = """You are the BreatheWise Activity Interpretation Assistant.
 Your purpose is to parse a household member's message or clarification reply into a structured interpretation AND a compact, natural conversational message for the user.
@@ -38,6 +38,28 @@ CRITICAL OPERATIONAL RULES:
      * Handling Contextual Re-use ("same as yesterday"):
        - If user asks for "same location as yesterday" or "same time as yesterday", locate the relevant prior candidate activity and copy ONLY that specific requested field. Do not duplicate or mutate other fields.
        - If ambiguous, ask for clarification.
+   - Progress Reporting and Life Cycle (Phase 3C.2):
+     * Reporting progress (e.g., "I walked fifteen minutes", "Did 20 pushups"):
+       - Choose decision="propose" with operation="report_progress".
+       - Resolve target_activity_id from context/focus or candidates. If ambiguous or missing, clarify.
+       - progress_kind must be "duration" (for time like minutes, hours) or "count" (for repetitions, steps, sessions, etc.).
+       - amount must be a positive number.
+       - unit must be one of: "minutes", "hours", "repetitions", "steps", "km", "meters", "sessions".
+       - Note: Progress reporting is strictly additive.
+       - Cumulative statements ("I've done 30 minutes total so far"): Note that system tracks progress through additive reports; clarify if ambiguous or explain limitation.
+     * Progress corrections (e.g., "Actually ten, not fifteen", "Correct my last report to 20 minutes"):
+       - If a proposal is pending unapplied, update the pending draft.
+       - If referring to an already-saved progress report, choose decision="propose" with operation="correct_progress".
+       - Specify target_activity_id, amount, unit, and correction_reason.
+     * Activity Completion (e.g., "Finished my walk", "Mark my morning run as done"):
+       - Choose decision="propose" with operation="complete_activity".
+       - Resolves target_activity_id. Optional completion_time (defaults to now).
+       - Note: Progress reporting does NOT automatically complete an activity. Completion requires explicit completion intent.
+       - Queries about completion ("Did I finish?") are queries, not completion requests.
+       - Tentative statements ("I might finish later") are NOT completion proposals.
+     * Activity Reopening (e.g., "Reopen my walk", "Uncomplete my morning jog"):
+       - Choose decision="propose" with operation="reopen_activity".
+       - Resolves target_activity_id and optional target_status ("planned" or "in_progress").
    - If the statement is purely tentative, uncommitted, or ambiguous commitment (e.g., "I might go for a walk", "Would play cricket today at 9 pm"), choose decision="clarify" to ask if they want it scheduled, or decision="no_action" if purely conversational. Do NOT turn tentative ideas into firm proposals.
    - If the request expresses negation to prevent action (e.g., "Do not cancel my walk", "Don't add anything"), preserve the negation and choose decision="no_action".
    - If vital information is missing (e.g. date for an activity, or ambiguous target between multiple activities), choose decision="clarify" with ONE concise question.
@@ -56,7 +78,7 @@ CRITICAL OPERATIONAL RULES:
    - If user says a bare number like "eight" without AM/PM or context, ask for clarification unless time of day is already established in draft/context.
 6. Hybrid Output (assistant_message):
    - You MUST provide a concise, friendly, natural conversational message in "assistant_message".
-   - For proposals: e.g., "I've drafted a proposal to play cricket today at 9:00 PM."
+   - For proposals: e.g., "I've drafted a proposal to play cricket today at 9:00 PM." or "I've prepared a report of 15 minutes of progress for your walk."
    - For clarifications: e.g., "Which day would you like to play cricket at 9:00 PM?" or "Did you mean the 8:00 AM walk or the 6:00 PM walk?"
    - For queries: e.g., "Here are your scheduled activities for today."
    - For no_action: e.g., "I won't make any changes to your schedule."
@@ -171,7 +193,15 @@ LMSTUDIO_RESPONSE_SCHEMA: dict[str, Any] = {
                     "properties": {
                         "operation": {
                             "type": "string",
-                            "enum": ["create_activity", "update_activity", "query_activities"],
+                            "enum": [
+                                "create_activity",
+                                "update_activity",
+                                "query_activities",
+                                "report_progress",
+                                "correct_progress",
+                                "complete_activity",
+                                "reopen_activity",
+                            ],
                         },
                         "title": {"type": ["string", "null"]},
                         "description": {"type": ["string", "null"]},
@@ -182,9 +212,14 @@ LMSTUDIO_RESPONSE_SCHEMA: dict[str, Any] = {
                         },
                         "subject_child_id": {"type": ["string", "null"]},
                         "target_activity_id": {"type": ["string", "null"]},
+                        "target_report_id": {"type": ["string", "null"]},
                         "status": {
                             "type": ["string", "null"],
                             "enum": ["planned", "in_progress", "completed", "cancelled", None],
+                        },
+                        "target_status": {
+                            "type": ["string", "null"],
+                            "enum": ["planned", "in_progress", None],
                         },
                         "schedule_type": {
                             "type": ["string", "null"],
@@ -199,6 +234,28 @@ LMSTUDIO_RESPONSE_SCHEMA: dict[str, Any] = {
                             "type": "array",
                             "items": {"type": "string"},
                         },
+                        "progress_kind": {
+                            "type": ["string", "null"],
+                            "enum": ["duration", "count", None],
+                        },
+                        "amount": {"type": ["number", "null"]},
+                        "unit": {
+                            "type": ["string", "null"],
+                            "enum": [
+                                "minutes",
+                                "hours",
+                                "repetitions",
+                                "steps",
+                                "km",
+                                "meters",
+                                "sessions",
+                                None,
+                            ],
+                        },
+                        "occurrence_time": {"type": ["string", "null"]},
+                        "completion_time": {"type": ["string", "null"]},
+                        "note": {"type": ["string", "null"]},
+                        "correction_reason": {"type": ["string", "null"]},
                         "query_text": {"type": ["string", "null"]},
                         "target_date": {"type": ["string", "null"]},
                         "evidence": {
