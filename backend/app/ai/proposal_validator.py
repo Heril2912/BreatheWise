@@ -30,6 +30,7 @@ from app.ai.schemas import (
     AssistantQueryResponse,
     CandidateActivitySummary,
     CreateActivityPreview,
+    ProposalPreviewResult,
     RawClarifyDecision,
     RawNoActionDecision,
     RawProposeDecision,
@@ -215,10 +216,7 @@ class ProposalValidationService:
             evidence=op.evidence,
         )
 
-        return AssistantProposeResponse(
-            preview_id=uuid.uuid4(),
-            household_id=household_id,
-            actor_user_id=actor.id,
+        return ProposalPreviewResult(
             operation=preview_op,
         )
 
@@ -359,10 +357,7 @@ class ProposalValidationService:
             evidence=op.evidence,
         )
 
-        return AssistantProposeResponse(
-            preview_id=uuid.uuid4(),
-            household_id=household_id,
-            actor_user_id=actor.id,
+        return ProposalPreviewResult(
             operation=preview_op,
         )
 

@@ -1,0 +1,314 @@
+/* TypedAssistantSection.css - scoped styles matching BreatheWise forest/warm tokens */
+
+.assistant-container {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.assistant-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  border-bottom: 1px solid var(--color-warm-border);
+  padding-bottom: 0.75rem;
+}
+
+.assistant-title {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--color-ink-primary);
+}
+
+.assistant-subtitle {
+  margin: 0.25rem 0 0 0;
+  font-size: 0.8125rem;
+  color: var(--color-ink-muted);
+}
+
+.assistant-actions-top {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.assistant-btn-secondary {
+  background: transparent;
+  border: 1px solid var(--color-warm-border);
+  border-radius: 4px;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-ink-secondary);
+  cursor: pointer;
+}
+
+.assistant-btn-secondary:hover:not(:disabled) {
+  border-color: var(--color-warm-border-hover);
+  background: var(--color-warm-muted);
+}
+
+.assistant-input-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.assistant-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.65rem 0.75rem;
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  color: var(--color-ink-primary);
+  background: var(--color-warm-surface);
+  border: 1px solid var(--color-warm-border);
+  border-radius: 6px;
+  resize: vertical;
+  min-height: 72px;
+}
+
+.assistant-textarea:focus {
+  outline: none;
+  border-color: var(--focus-border);
+  box-shadow: var(--focus-ring);
+}
+
+.assistant-textarea:disabled {
+  background: var(--color-warm-muted);
+  cursor: not-allowed;
+}
+
+.assistant-form-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.assistant-hint {
+  font-size: 0.75rem;
+  color: var(--color-ink-muted);
+}
+
+.assistant-submit-btn {
+  background: var(--color-forest-700);
+  color: var(--color-ink-inverse);
+  border: none;
+  border-radius: 6px;
+  padding: 0.45rem 1rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.assistant-submit-btn:hover:not(:disabled) {
+  background: var(--color-forest-800);
+}
+
+.assistant-submit-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Status announcements */
+.assistant-banner {
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.assistant-banner-info {
+  background: var(--color-info-bg);
+  border: 1px solid var(--color-info-border);
+  color: var(--color-info-text);
+}
+
+.assistant-banner-error {
+  background: var(--color-error-bg);
+  border: 1px solid var(--color-error-border);
+  color: var(--color-error-text);
+}
+
+.assistant-banner-success {
+  background: var(--color-forest-50);
+  border: 1px solid var(--color-forest-100);
+  color: var(--color-forest-700);
+}
+
+/* Card components */
+.assistant-card {
+  background: var(--color-warm-surface);
+  border: 1px solid var(--color-warm-border);
+  border-radius: 6px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.assistant-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--color-warm-muted);
+  padding-bottom: 0.5rem;
+}
+
+.assistant-badge {
+  display: inline-block;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border-radius: 4px;
+}
+
+.badge-review {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.badge-clarify {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
+.badge-applied {
+  background: var(--color-forest-100);
+  color: var(--color-forest-700);
+  border: 1px solid var(--color-forest-500);
+}
+
+.badge-rejected {
+  background: #f3f4f6;
+  color: #4b5563;
+  border: 1px solid #e5e7eb;
+}
+
+.badge-query {
+  background: #ede9fe;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+}
+
+/* Diff and fields */
+.assistant-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+  margin: 0.25rem 0;
+}
+
+.assistant-diff-table th,
+.assistant-diff-table td {
+  text-align: left;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--color-warm-muted);
+}
+
+.assistant-diff-table th {
+  color: var(--color-ink-muted);
+  font-weight: 500;
+  width: 25%;
+}
+
+.assistant-diff-old {
+  color: var(--color-ink-muted);
+  text-decoration: line-through;
+  background: #fef2f2;
+  padding: 0.1rem 0.3rem;
+  border-radius: 3px;
+}
+
+.assistant-diff-new {
+  color: var(--color-forest-700);
+  font-weight: 600;
+  background: var(--color-forest-50);
+  padding: 0.1rem 0.3rem;
+  border-radius: 3px;
+}
+
+.assistant-card-actions {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.assistant-btn-apply {
+  background: var(--color-forest-700);
+  color: var(--color-ink-inverse);
+  border: none;
+  border-radius: 6px;
+  padding: 0.45rem 1rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.assistant-btn-apply:hover:not(:disabled) {
+  background: var(--color-forest-800);
+}
+
+.assistant-btn-apply:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.assistant-btn-reject {
+  background: #fee2e2;
+  color: var(--color-error-text);
+  border: 1px solid var(--color-error-border);
+  border-radius: 6px;
+  padding: 0.45rem 1rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.assistant-btn-reject:hover:not(:disabled) {
+  background: #fecaca;
+}
+
+.assistant-btn-reject:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Activities list inspect */
+.saved-activities-drawer {
+  margin-top: 1rem;
+  border-top: 1px solid var(--color-warm-border);
+  padding-top: 1rem;
+}
+
+.activities-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.activity-row-item {
+  background: var(--color-warm-canvas);
+  border: 1px solid var(--color-warm-border);
+  border-radius: 5px;
+  padding: 0.5rem 0.75rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.8125rem;
+}

@@ -233,16 +233,66 @@ class InterpretationService:
 
         try:
             if decision == "propose":
-                # Clean any null entries inside operations
                 ops = data.get("operations")
                 if not ops or not isinstance(ops, list):
                     return None, "'propose' decision requires a non-empty 'operations' list."
                 
-                # Check for unknown fields in root of propose
-                allowed_keys = {"decision", "operations"}
-                extra_keys = set(data.keys()) - allowed_keys
-                # Provider schema might include optional null fields; strip if null or validate
-                clean_data = {"decision": "propose", "operations": ops}
+                # Sanitize operations objects from provider schema
+                cleaned_ops = []
+                for raw_op in ops:
+                    if not isinstance(raw_op, dict):
+                        continue
+                    op_type = raw_op.get("operation")
+                    if op_type == "create_activity":
+                        # If title is omitted or null, infer from user text or default
+                        title = raw_op.get("title")
+                        if not title:
+                            # Try to extract reasonable default title if missing
+                            title = "Activity"
+                        
+                        # Handle HH:MM scheduled_start vs full ISO date
+                        s_start = raw_op.get("scheduled_start")
+                        s_date = raw_op.get("scheduled_date")
+                        if s_start and len(str(s_start)) == 5 and ":" in str(s_start):
+                            # e.g. "07:00" -> combine with scheduled_date or leave as raw_time_expression
+                            raw_time = raw_op.get("raw_time_expression") or s_start
+                            s_start = None
+                        else:
+                            raw_time = raw_op.get("raw_time_expression")
+
+                        cleaned_op = {
+                            "operation": "create_activity",
+                            "title": title,
+                            "description": raw_op.get("description"),
+                            "location": raw_op.get("location"),
+                            "subject_type": raw_op.get("subject_type") or "adult",
+                            "scheduled_date": s_date if s_date and s_date != "none" else None,
+                            "scheduled_start": s_start if s_start and s_start != "none" else None,
+                            "scheduled_end": raw_op.get("scheduled_end") if raw_op.get("scheduled_end") != "none" else None,
+                            "raw_time_expression": raw_time,
+                            "evidence": raw_op.get("evidence") or [],
+                        }
+                        cleaned_ops.append(cleaned_op)
+                    elif op_type == "update_activity":
+                        t_id = raw_op.get("target_activity_id")
+                        cleaned_op = {
+                            "operation": "update_activity",
+                            "target_activity_id": t_id,
+                            "title": raw_op.get("title"),
+                            "description": raw_op.get("description"),
+                            "location": raw_op.get("location"),
+                            "scheduled_date": raw_op.get("scheduled_date"),
+                            "scheduled_start": raw_op.get("scheduled_start"),
+                            "scheduled_end": raw_op.get("scheduled_end"),
+                            "raw_time_expression": raw_op.get("raw_time_expression"),
+                            "clear_fields": raw_op.get("clear_fields") or [],
+                            "evidence": raw_op.get("evidence") or [],
+                        }
+                        cleaned_ops.append(cleaned_op)
+                    else:
+                        cleaned_ops.append(raw_op)
+
+                clean_data = {"decision": "propose", "operations": cleaned_ops}
                 return RawProposeDecision.model_validate(clean_data), None
 
             elif decision == "clarify":
@@ -254,9 +304,25 @@ class InterpretationService:
                 return RawClarifyDecision.model_validate(clean_data), None
 
             elif decision == "query":
+                # Provider schema may put query fields directly in root or operations
+                q_op = data.get("query_operation")
+                if not q_op and data.get("operations"):
+                    for op in data["operations"]:
+                        if isinstance(op, dict) and op.get("operation") == "query_activities":
+                            q_op = op
+                            break
+                if not q_op:
+                    q_op = {
+                        "operation": "query_activities",
+                        "query_text": data.get("reason") or "activities",
+                        "evidence": [{"quote": "activities"}],
+                    }
+                else:
+                    if not q_op.get("evidence"):
+                        q_op["evidence"] = [{"quote": q_op.get("query_text") or "activities"}]
                 clean_data = {
                     "decision": "query",
-                    "query_operation": data.get("query_operation"),
+                    "query_operation": q_op,
                 }
                 return RawQueryDecision.model_validate(clean_data), None
 

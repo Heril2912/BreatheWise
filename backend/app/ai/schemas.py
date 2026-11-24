@@ -304,27 +304,45 @@ ValidatedPreviewOperation = Annotated[
 ]
 
 
+class ProposalPreviewResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    result_kind: Literal["unpersisted_preview"] = "unpersisted_preview"
+    operation: ValidatedPreviewOperation
+
+
 class AssistantProposeResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     result_kind: Literal["proposal_preview"] = "proposal_preview"
-    preview_id: uuid.UUID = Field(
-        description="Non-executable preview identifier. Does not persist or reserve changes."
+    workflow_id: uuid.UUID | None = Field(
+        default=None, description="Persisted workflow identifier (Phase 2C.1)"
+    )
+    workflow_revision: int = Field(default=1, description="Optimistic workflow revision counter")
+    proposal_id: uuid.UUID = Field(
+        description="Persisted pending proposal identifier"
     )
     household_id: uuid.UUID
     actor_user_id: uuid.UUID
-    status: Literal["preview_not_applied"] = "preview_not_applied"
+    status: Literal["pending_review"] = "pending_review"
     review_required: Literal[True] = True
     operation: ValidatedPreviewOperation
+    expires_at: datetime
     notice: str = Field(
-        default="This is an unpersisted preview. No activity changes have been saved."
+        default="This is a pending proposal awaiting user review. No activity changes have been saved."
     )
 
 
 class AssistantClarifyResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     result_kind: Literal["clarify"] = "clarify"
+    workflow_id: uuid.UUID | None = Field(
+        default=None, description="Persisted workflow identifier"
+    )
+    workflow_revision: int = Field(default=1, description="Optimistic workflow revision counter")
+    clarification_id: uuid.UUID | None = None
+    turn_number: int = 1
     question: str
     candidate_activities: list[CandidateActivitySummary] = Field(default_factory=list)
+    expires_at: datetime | None = None
 
 
 class ActivityQueryMatch(BaseModel):
@@ -365,6 +383,7 @@ class AssistantErrorResponse(BaseModel):
 
 AssistantInterpretationResponse = Annotated[
     AssistantProposeResponse
+    | ProposalPreviewResult
     | AssistantClarifyResponse
     | AssistantQueryResponse
     | AssistantNoActionResponse
@@ -377,4 +396,67 @@ class InterpretationRequestPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(..., min_length=1, max_length=2000)
     timezone: str = Field(default="UTC", max_length=100)
+    submission_key: str | None = Field(
+        default=None, max_length=128, description="Optional client idempotency submission key"
+    )
+
+
+class ClarificationReplyPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    workflow_id: uuid.UUID
+    expected_revision: int = Field(..., ge=1)
+    clarification_id: uuid.UUID
+    reply_text: str = Field(..., min_length=1, max_length=1000)
+
+    @field_validator("reply_text")
+    @classmethod
+    def validate_reply_text(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("reply_text cannot be empty or whitespace.")
+        return s
+
+
+# -----------------------------------------------------------------------------
+# Phase 2C.2 Apply and Reject Proposal Payloads & Responses
+# -----------------------------------------------------------------------------
+
+
+class ApplyProposalPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(
+        ..., ge=1, description="Expected workflow revision matching reviewed draft"
+    )
+
+
+class RejectProposalPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(
+        ..., ge=1, description="Expected workflow revision matching reviewed draft"
+    )
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class ProposalApplyResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    result_kind: Literal["proposal_applied"] = "proposal_applied"
+    proposal_id: uuid.UUID
+    workflow_id: uuid.UUID
+    activity_id: uuid.UUID
+    is_replayed: bool = Field(
+        default=False,
+        description="True if returning existing committed result from an earlier identical application",
+    )
+    applied_at: datetime
+    message: str = "Proposal successfully applied and activity committed."
+
+
+class ProposalRejectResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    result_kind: Literal["proposal_rejected"] = "proposal_rejected"
+    proposal_id: uuid.UUID
+    workflow_id: uuid.UUID
+    rejected_at: datetime
+    message: str = "Proposal has been rejected and discarded. No activity changes were saved."
+
 

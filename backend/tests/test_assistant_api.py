@@ -193,9 +193,10 @@ def test_interpret_propose_create_preview_zero_writes(
         data = resp.json()
 
         assert data["result_kind"] == "proposal_preview"
-        assert data["status"] == "preview_not_applied"
+        assert data["status"] == "pending_review"
         assert data["review_required"] is True
-        assert "preview_id" in data
+        assert "proposal_id" in data
+        assert "workflow_id" in data
         assert data["household_id"] == str(test_household.id)
         assert data["actor_user_id"] == str(actor.id)
         op = data["operation"]
@@ -204,7 +205,7 @@ def test_interpret_propose_create_preview_zero_writes(
         assert op["scheduled_date"] == "2026-11-25"
         assert op["location"] == "Central Park"
 
-        # Assert zero database mutations occurred!
+        # Assert zero activity/event database mutations occurred!
         assert db_session.query(Activity).count() == initial_acts
         assert db_session.query(ActivityEvent).count() == initial_events
     finally:

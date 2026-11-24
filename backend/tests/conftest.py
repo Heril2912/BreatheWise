@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 import app.modules.households.models
 import app.modules.identity.models
 import app.modules.planner.models  # noqa: F401
+import app.ai.models  # noqa: F401
 from app.core.database import Base, get_db
 from app.core.rate_limit import auth_rate_limiter, recovery_rate_limiter
 from app.main import app as fastapi_app

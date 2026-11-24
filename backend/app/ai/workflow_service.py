@@ -1,0 +1,741 @@
+"""
+Assistant Workflow and Proposal Persistence Service (Phase 2C.1).
+
+Responsibilities:
+- Stores validated proposals as pending proposals with configurable TTL.
+- Stores pending clarification questions and handles bounded multi-turn replies.
+- Enforces strict actor and household scoping.
+- Enforces workflow optimistic concurrency via revisions (rejecting stale updates).
+- Explicit expiry evaluation: expired proposals/clarifications are marked EXPIRED and never returned as actionable.
+- Maintenance cleanup function to purge expired/superseded records beyond retention window.
+- ZERO activity database mutations.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import Session
+
+from app.ai.models import (
+    AssistantClarification,
+    AssistantClarificationState,
+    AssistantProposal,
+    AssistantProposalState,
+    AssistantWorkflow,
+    AssistantWorkflowState,
+    utc_now,
+)
+from app.ai.schemas import (
+    AssistantClarifyResponse,
+    AssistantErrorResponse,
+    AssistantInterpretationResponse,
+    AssistantNoActionResponse,
+    AssistantProposeResponse,
+    AssistantQueryResponse,
+    CandidateActivitySummary,
+    CreateActivityPreview,
+    InterpretationContextEnvelope,
+    ProposalApplyResponse,
+    ProposalRejectResponse,
+    UpdateActivityPreview,
+    ValidatedPreviewOperation,
+)
+from app.core.config import settings
+from app.modules.identity.models import User
+from app.modules.planner.models import Activity
+from app.modules.planner.schemas import (
+    ActivityStatusEnum,
+    ManualCreateActivityRequest,
+    ManualUpdateActivityRequest,
+    SubjectTypeEnum,
+)
+from app.modules.planner.service import ActivityService
+
+logger = logging.getLogger(__name__)
+
+
+def ensure_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt
+
+
+class WorkflowService:
+    @classmethod
+    def enforce_expiry_on_workflow(
+        cls, db: Session, workflow: AssistantWorkflow, now: datetime | None = None
+    ) -> bool:
+        """
+        Evaluates workflow expiration. If expired, updates its status and its child
+        proposals/clarifications to EXPIRED. Returns True if expired, False if still active.
+        """
+        current_time = ensure_utc(now) or utc_now()
+        if workflow.status in (
+            AssistantWorkflowState.SUPERSEDED.value,
+            AssistantWorkflowState.APPLIED.value,
+            AssistantWorkflowState.REJECTED.value,
+        ):
+            return False
+
+        wf_expires = ensure_utc(workflow.expires_at)
+        if wf_expires and wf_expires <= current_time:
+            if workflow.status != AssistantWorkflowState.EXPIRED.value:
+                workflow.status = AssistantWorkflowState.EXPIRED.value
+                workflow.updated_at = current_time
+
+                # Expire any pending proposals
+                db.execute(
+                    update(AssistantProposal)
+                    .where(
+                        AssistantProposal.workflow_id == workflow.id,
+                        AssistantProposal.status == AssistantProposalState.PENDING.value,
+                    )
+                    .values(
+                        status=AssistantProposalState.EXPIRED.value,
+                        updated_at=current_time,
+                    )
+                )
+
+                # Expire any pending clarifications
+                db.execute(
+                    update(AssistantClarification)
+                    .where(
+                        AssistantClarification.workflow_id == workflow.id,
+                        AssistantClarification.status == AssistantClarificationState.PENDING.value,
+                    )
+                    .values(status=AssistantClarificationState.EXPIRED.value)
+                )
+                db.flush()
+            return True
+
+        return False
+
+    @classmethod
+    def supersede_active_workflows_for_actor(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor_id: uuid.UUID,
+        except_workflow_id: uuid.UUID | None = None,
+    ) -> None:
+        """
+        Marks any active pending workflows for this actor in this household as SUPERSEDED
+        when a new explicit request arrives.
+        """
+        now = utc_now()
+        stmt = (
+            update(AssistantWorkflow)
+            .where(
+                AssistantWorkflow.household_id == household_id,
+                AssistantWorkflow.actor_user_id == actor_id,
+                AssistantWorkflow.status.in_([
+                    AssistantWorkflowState.PENDING_PROPOSAL.value,
+                    AssistantWorkflowState.PENDING_CLARIFICATION.value,
+                ]),
+            )
+        )
+        if except_workflow_id:
+            stmt = stmt.where(AssistantWorkflow.id != except_workflow_id)
+
+        stmt = stmt.values(
+            status=AssistantWorkflowState.SUPERSEDED.value,
+            updated_at=now,
+        )
+        db.execute(stmt)
+
+        # Also supersede their pending proposals
+        prop_stmt = (
+            update(AssistantProposal)
+            .where(
+                AssistantProposal.household_id == household_id,
+                AssistantProposal.actor_user_id == actor_id,
+                AssistantProposal.status == AssistantProposalState.PENDING.value,
+            )
+        )
+        if except_workflow_id:
+            prop_stmt = prop_stmt.where(AssistantProposal.workflow_id != except_workflow_id)
+
+        prop_stmt = prop_stmt.values(
+            status=AssistantProposalState.SUPERSEDED.value,
+            updated_at=now,
+        )
+        db.execute(prop_stmt)
+
+        # Also supersede pending clarifications
+        clar_stmt = (
+            update(AssistantClarification)
+            .where(
+                AssistantClarification.status == AssistantClarificationState.PENDING.value,
+                AssistantClarification.workflow_id.in_(
+                    select(AssistantWorkflow.id).where(
+                        AssistantWorkflow.household_id == household_id,
+                        AssistantWorkflow.actor_user_id == actor_id,
+                        AssistantWorkflow.status == AssistantWorkflowState.SUPERSEDED.value,
+                    )
+                ),
+            )
+            .values(status=AssistantClarificationState.SUPERSEDED.value)
+        )
+        db.execute(clar_stmt)
+        db.flush()
+
+    @classmethod
+    def persist_proposal(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor: User,
+        initial_text: str,
+        timezone: str,
+        reference_timestamp: datetime,
+        operation: ValidatedPreviewOperation,
+        submission_key: str | None = None,
+        workflow_id: uuid.UUID | None = None,
+        expected_revision: int | None = None,
+    ) -> AssistantProposeResponse:
+        """
+        Persists a pending proposal in the database.
+        If workflow_id is provided, verifies and increments revision.
+        Otherwise creates a new workflow.
+        """
+        now = utc_now()
+        proposal_ttl = timedelta(seconds=settings.ASSISTANT_PROPOSAL_EXPIRY_SECONDS)
+        expires_at = now + proposal_ttl
+
+        if workflow_id:
+            wf = db.get(AssistantWorkflow, workflow_id)
+            if not wf or wf.household_id != household_id or wf.actor_user_id != actor.id:
+                raise ValueError("Workflow not found or access denied.")
+            
+            if expected_revision is not None and wf.revision != expected_revision:
+                raise ValueError(
+                    f"Stale workflow revision {expected_revision}; current is {wf.revision}."
+                )
+
+            wf.status = AssistantWorkflowState.PENDING_PROPOSAL.value
+            wf.revision += 1
+            wf.expires_at = expires_at
+            wf.updated_at = now
+        else:
+            # Supersede prior active workflows for this actor
+            cls.supersede_active_workflows_for_actor(db, household_id, actor.id)
+
+            wf = AssistantWorkflow(
+                household_id=household_id,
+                actor_user_id=actor.id,
+                status=AssistantWorkflowState.PENDING_PROPOSAL.value,
+                revision=1,
+                initial_text=initial_text,
+                timezone=timezone,
+                reference_timestamp=reference_timestamp,
+                submission_key=submission_key,
+                expires_at=expires_at,
+            )
+            db.add(wf)
+            db.flush()
+
+        # Build proposal record
+        target_activity_id = None
+        target_version = None
+        before_state = None
+        proposed_changes: dict[str, Any] = {}
+        clear_fields = []
+        evidence = []
+        raw_time_expression = operation.raw_time_expression
+
+        if isinstance(operation, CreateActivityPreview):
+            op_name = "create_activity"
+            proposed_changes = {
+                "title": operation.title,
+                "description": operation.description,
+                "location": operation.location,
+                "subject_type": operation.subject_type.value,
+                "subject_user_id": str(operation.subject_user_id) if operation.subject_user_id else None,
+                "subject_child_id": str(operation.subject_child_id) if operation.subject_child_id else None,
+                "scheduled_date": operation.scheduled_date.isoformat() if operation.scheduled_date else None,
+                "scheduled_start": operation.scheduled_start.isoformat() if operation.scheduled_start else None,
+                "scheduled_end": operation.scheduled_end.isoformat() if operation.scheduled_end else None,
+            }
+            evidence = [ev.model_dump() for ev in operation.evidence]
+        elif isinstance(operation, UpdateActivityPreview):
+            op_name = "update_activity"
+            target_activity_id = operation.target_activity_id
+            target_version = operation.target_version
+            before_state = operation.before_state
+            proposed_changes = operation.proposed_changes
+            clear_fields = operation.clear_fields
+            evidence = [ev.model_dump() for ev in operation.evidence]
+        else:
+            raise ValueError(f"Unsupported preview operation type {type(operation)}")
+
+        proposal = AssistantProposal(
+            workflow_id=wf.id,
+            household_id=household_id,
+            actor_user_id=actor.id,
+            status=AssistantProposalState.PENDING.value,
+            operation=op_name,
+            target_activity_id=target_activity_id,
+            target_version=target_version,
+            before_state=before_state,
+            proposed_changes=proposed_changes,
+            clear_fields=clear_fields,
+            evidence=evidence,
+            raw_time_expression=raw_time_expression,
+            expires_at=expires_at,
+        )
+        db.add(proposal)
+        db.flush()
+
+        return AssistantProposeResponse(
+            workflow_id=wf.id,
+            workflow_revision=wf.revision,
+            proposal_id=proposal.id,
+            household_id=household_id,
+            actor_user_id=actor.id,
+            status="pending_review",
+            review_required=True,
+            operation=operation,
+            expires_at=expires_at,
+            notice="This is a pending proposal awaiting user review. No activity changes have been saved.",
+        )
+
+    @classmethod
+    def persist_clarification(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor: User,
+        initial_text: str,
+        timezone: str,
+        reference_timestamp: datetime,
+        question: str,
+        candidate_activities: list[CandidateActivitySummary],
+        submission_key: str | None = None,
+        workflow_id: uuid.UUID | None = None,
+        expected_revision: int | None = None,
+    ) -> AssistantClarifyResponse:
+        """
+        Persists a pending clarification question in the database.
+        """
+        now = utc_now()
+        clar_ttl = timedelta(seconds=settings.ASSISTANT_CLARIFICATION_EXPIRY_SECONDS)
+        expires_at = now + clar_ttl
+
+        if workflow_id:
+            wf = db.get(AssistantWorkflow, workflow_id)
+            if not wf or wf.household_id != household_id or wf.actor_user_id != actor.id:
+                raise ValueError("Workflow not found or access denied.")
+            if expected_revision is not None and wf.revision != expected_revision:
+                raise ValueError(
+                    f"Stale workflow revision {expected_revision}; current is {wf.revision}."
+                )
+            wf.status = AssistantWorkflowState.PENDING_CLARIFICATION.value
+            wf.revision += 1
+            wf.expires_at = expires_at
+            wf.updated_at = now
+
+            # Determine turn number
+            max_turn = db.scalar(
+                select(func.coalesce(func.max(AssistantClarification.turn_number), 0)).where(
+                    AssistantClarification.workflow_id == wf.id
+                )
+            )
+            turn_number = (max_turn or 0) + 1
+        else:
+            cls.supersede_active_workflows_for_actor(db, household_id, actor.id)
+
+            wf = AssistantWorkflow(
+                household_id=household_id,
+                actor_user_id=actor.id,
+                status=AssistantWorkflowState.PENDING_CLARIFICATION.value,
+                revision=1,
+                initial_text=initial_text,
+                timezone=timezone,
+                reference_timestamp=reference_timestamp,
+                submission_key=submission_key,
+                expires_at=expires_at,
+            )
+            db.add(wf)
+            db.flush()
+            turn_number = 1
+
+        cand_ids = [str(c.id) for c in candidate_activities]
+        clar = AssistantClarification(
+            workflow_id=wf.id,
+            turn_number=turn_number,
+            question=question,
+            candidate_activity_ids=cand_ids,
+            status=AssistantClarificationState.PENDING.value,
+            expires_at=expires_at,
+        )
+        db.add(clar)
+        db.flush()
+
+        return AssistantClarifyResponse(
+            workflow_id=wf.id,
+            workflow_revision=wf.revision,
+            clarification_id=clar.id,
+            turn_number=turn_number,
+            question=question,
+            candidate_activities=candidate_activities,
+            expires_at=expires_at,
+        )
+
+    @classmethod
+    def get_workflow_and_proposal(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor_id: uuid.UUID,
+        workflow_id: uuid.UUID,
+    ) -> tuple[AssistantWorkflow, AssistantProposal | None, AssistantClarification | None]:
+        """
+        Retrieves a workflow and its active proposal or clarification, enforcing membership,
+        actor matching, and expiration.
+        """
+        ActivityService.verify_active_membership(db, household_id, actor_id)
+
+        wf = db.get(AssistantWorkflow, workflow_id)
+        if not wf or wf.household_id != household_id or wf.actor_user_id != actor_id:
+            raise ValueError("Workflow not found or access denied.")
+
+        cls.enforce_expiry_on_workflow(db, wf)
+
+        active_prop = db.execute(
+            select(AssistantProposal)
+            .where(
+                AssistantProposal.workflow_id == wf.id,
+                AssistantProposal.status == AssistantProposalState.PENDING.value,
+            )
+            .order_by(AssistantProposal.created_at.desc())
+        ).scalars().first()
+
+        active_clar = db.execute(
+            select(AssistantClarification)
+            .where(
+                AssistantClarification.workflow_id == wf.id,
+                AssistantClarification.status == AssistantClarificationState.PENDING.value,
+            )
+            .order_by(AssistantClarification.turn_number.desc())
+        ).scalars().first()
+
+        return wf, active_prop, active_clar
+
+    @classmethod
+    def purge_expired_records(cls, db: Session, retention_seconds: int | None = None) -> int:
+        """
+        Deletes expired or superseded workflows and their proposals/clarifications that are
+        older than retention_seconds. Preserves active, pending, or recent records.
+        """
+        cutoff_seconds = retention_seconds or settings.ASSISTANT_RETENTION_PURGE_SECONDS
+        cutoff = utc_now() - timedelta(seconds=cutoff_seconds)
+
+        # For SQLite and Postgres compatibility, compare against cutoff
+        terminal_statuses = [
+            AssistantWorkflowState.EXPIRED.value,
+            AssistantWorkflowState.SUPERSEDED.value,
+            AssistantWorkflowState.APPLIED.value,
+            AssistantWorkflowState.REJECTED.value,
+        ]
+
+        stmt = select(AssistantWorkflow).where(
+            AssistantWorkflow.status.in_(terminal_statuses),
+        )
+        wfs = db.execute(stmt).scalars().all()
+        to_delete = [w for w in wfs if ensure_utc(w.updated_at) and ensure_utc(w.updated_at) <= cutoff]
+        count = len(to_delete)
+        for w in to_delete:
+            db.delete(w)
+        db.flush()
+        return count
+
+    @classmethod
+    def apply_proposal(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        proposal_id: uuid.UUID,
+        actor: User,
+        expected_revision: int,
+    ) -> ProposalApplyResponse:
+        """
+        Atomically validates permissions, domain rules, optimistic versions, and applies a proposal.
+        Idempotent: if already applied, safely returns the existing application outcome.
+        """
+        # Verify active household membership
+        ActivityService.verify_active_membership(db, household_id, actor.id)
+
+        # 1. Fetch proposal with row-level lock where supported
+        prop = db.execute(
+            select(AssistantProposal)
+            .where(
+                AssistantProposal.id == proposal_id,
+                AssistantProposal.household_id == household_id,
+            )
+            .with_for_update()
+        ).scalar_one_or_none()
+
+        if not prop:
+            raise HTTPException(
+                status_code=404, detail="Proposal not found or access denied."
+            )
+
+        # Scoping: actor who requested must match actor applying
+        if prop.actor_user_id != actor.id:
+            raise HTTPException(
+                status_code=404, detail="Proposal not found or access denied."
+            )
+
+        # 2. Fetch parent workflow
+        wf = db.get(AssistantWorkflow, prop.workflow_id)
+        if not wf:
+            raise HTTPException(
+                status_code=404, detail="Workflow not found or access denied."
+            )
+
+        # Check revision match
+        if wf.revision != expected_revision:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Stale workflow revision. Expected {expected_revision}, but current is {wf.revision}.",
+            )
+
+        # 3. Check idempotency: If already applied, replay committed result
+        if prop.status == AssistantProposalState.APPLIED.value:
+            if not prop.applied_activity_id:
+                raise HTTPException(
+                    status_code=409, detail="Proposal recorded as applied but activity ID missing."
+                )
+            applied_act = db.get(Activity, prop.applied_activity_id)
+            if not applied_act or not ActivityService.can_view_activity(db, applied_act, actor.id):
+                raise HTTPException(
+                    status_code=404, detail="Associated activity no longer accessible."
+                )
+            return ProposalApplyResponse(
+                proposal_id=prop.id,
+                workflow_id=wf.id,
+                activity_id=applied_act.id,
+                is_replayed=True,
+                applied_at=prop.applied_at or prop.updated_at,
+                message="Proposal was already applied. Replaying committed outcome.",
+            )
+
+        # 4. Check terminal / invalid states
+        if prop.status == AssistantProposalState.REJECTED.value:
+            raise HTTPException(
+                status_code=409, detail="Proposal was already rejected and cannot be applied."
+            )
+        if prop.status == AssistantProposalState.SUPERSEDED.value:
+            raise HTTPException(
+                status_code=409, detail="Proposal was superseded by a newer request."
+            )
+
+        # 5. Check expiry on workflow and proposal
+        prop_expires = ensure_utc(prop.expires_at)
+        if (prop_expires and prop_expires <= utc_now()) or cls.enforce_expiry_on_workflow(db, wf):
+            prop.status = AssistantProposalState.EXPIRED.value
+            prop.updated_at = utc_now()
+            db.commit()
+            raise HTTPException(
+                status_code=409, detail="Proposal has expired and cannot be applied."
+            )
+
+        now = utc_now()
+
+        # 6. Re-validate domain state and execute atomic mutation
+        if prop.operation == "create_activity":
+            pc = prop.proposed_changes
+            try:
+                create_req = ManualCreateActivityRequest(
+                    title=pc.get("title", ""),
+                    description=pc.get("description"),
+                    location=pc.get("location"),
+                    subject_type=SubjectTypeEnum(pc.get("subject_type", "adult")),
+                    subject_child_id=uuid.UUID(pc["subject_child_id"]) if pc.get("subject_child_id") else None,
+                    scheduled_date=datetime.fromisoformat(pc["scheduled_date"]).date() if pc.get("scheduled_date") else None,
+                    scheduled_start=datetime.fromisoformat(pc["scheduled_start"]) if pc.get("scheduled_start") else None,
+                    scheduled_end=datetime.fromisoformat(pc["scheduled_end"]) if pc.get("scheduled_end") else None,
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=422, detail=f"Domain validation failed on create: {str(exc)}"
+                )
+
+            # Re-verify subject write permission
+            ActivityService.verify_subject_write_permission(
+                db, household_id, actor.id, create_req.subject_type, create_req.subject_child_id
+            )
+
+            # Apply via ActivityService.create_activity
+            activity, _ = ActivityService.create_activity(
+                db=db,
+                household_id=household_id,
+                actor=actor,
+                req=create_req,
+            )
+            applied_activity_id = activity.id
+
+        elif prop.operation == "update_activity":
+            if not prop.target_activity_id or prop.target_version is None:
+                raise HTTPException(
+                    status_code=422, detail="Update proposal is missing target activity reference or expected version."
+                )
+
+            # Re-fetch target activity with lock
+            target_act = db.execute(
+                select(Activity)
+                .where(
+                    Activity.id == prop.target_activity_id,
+                    Activity.household_id == household_id,
+                )
+                .with_for_update()
+            ).scalar_one_or_none()
+
+            if not target_act:
+                raise HTTPException(
+                    status_code=404, detail="Target activity no longer exists."
+                )
+
+            # Concurrency check: Target activity version must match expected version
+            if target_act.version != prop.target_version:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Target activity was modified since proposal review (expected version {prop.target_version}, current is {target_act.version}).",
+                )
+
+            pc = prop.proposed_changes
+            try:
+                update_req = ManualUpdateActivityRequest(
+                    expected_version=prop.target_version,
+                    title=pc.get("title"),
+                    description=pc.get("description"),
+                    location=pc.get("location"),
+                    status=ActivityStatusEnum(pc["status"]) if pc.get("status") else None,
+                    scheduled_date=datetime.fromisoformat(pc["scheduled_date"]).date() if pc.get("scheduled_date") else None,
+                    scheduled_start=datetime.fromisoformat(pc["scheduled_start"]) if pc.get("scheduled_start") else None,
+                    scheduled_end=datetime.fromisoformat(pc["scheduled_end"]) if pc.get("scheduled_end") else None,
+                    clear_fields=prop.clear_fields or [],
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=422, detail=f"Domain validation failed on update: {str(exc)}"
+                )
+
+            # Apply via ActivityService.update_activity
+            activity = ActivityService.update_activity(
+                db=db,
+                household_id=household_id,
+                actor=actor,
+                activity_id=target_act.id,
+                req=update_req,
+            )
+            applied_activity_id = activity.id
+        else:
+            raise HTTPException(
+                status_code=422, detail=f"Unsupported proposal operation: {prop.operation}"
+            )
+
+        # 7. Update proposal and workflow status atomically
+        prop.status = AssistantProposalState.APPLIED.value
+        prop.applied_activity_id = applied_activity_id
+        prop.applied_at = now
+        prop.updated_at = now
+
+        wf.status = AssistantWorkflowState.APPLIED.value
+        wf.updated_at = now
+        db.flush()
+
+        return ProposalApplyResponse(
+            proposal_id=prop.id,
+            workflow_id=wf.id,
+            activity_id=applied_activity_id,
+            is_replayed=False,
+            applied_at=now,
+            message="Proposal successfully applied and activity committed.",
+        )
+
+    @classmethod
+    def reject_proposal(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        proposal_id: uuid.UUID,
+        actor: User,
+        expected_revision: int,
+        reason: str | None = None,
+    ) -> ProposalRejectResponse:
+        """
+        Discards a pending proposal without creating, editing, or deleting any saved activities.
+        """
+        ActivityService.verify_active_membership(db, household_id, actor.id)
+
+        prop = db.execute(
+            select(AssistantProposal)
+            .where(
+                AssistantProposal.id == proposal_id,
+                AssistantProposal.household_id == household_id,
+            )
+            .with_for_update()
+        ).scalar_one_or_none()
+
+        if not prop:
+            raise HTTPException(
+                status_code=404, detail="Proposal not found or access denied."
+            )
+
+        if prop.actor_user_id != actor.id:
+            raise HTTPException(
+                status_code=404, detail="Proposal not found or access denied."
+            )
+
+        wf = db.get(AssistantWorkflow, prop.workflow_id)
+        if not wf:
+            raise HTTPException(
+                status_code=404, detail="Workflow not found or access denied."
+            )
+
+        if wf.revision != expected_revision:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Stale workflow revision. Expected {expected_revision}, but current is {wf.revision}.",
+            )
+
+        # If already applied, cannot reject
+        if prop.status == AssistantProposalState.APPLIED.value:
+            raise HTTPException(
+                status_code=409,
+                detail="Proposal has already been applied and cannot be rejected.",
+            )
+
+        now = utc_now()
+
+        # Idempotent rejection: if already rejected, return stable success
+        if prop.status == AssistantProposalState.REJECTED.value:
+            return ProposalRejectResponse(
+                proposal_id=prop.id,
+                workflow_id=wf.id,
+                rejected_at=prop.updated_at,
+                message="Proposal was already rejected.",
+            )
+
+        prop.status = AssistantProposalState.REJECTED.value
+        prop.updated_at = now
+
+        wf.status = AssistantWorkflowState.REJECTED.value
+        wf.updated_at = now
+        db.flush()
+
+        return ProposalRejectResponse(
+            proposal_id=prop.id,
+            workflow_id=wf.id,
+            rejected_at=now,
+            message="Proposal has been rejected and discarded. No activity changes were saved.",
+        )

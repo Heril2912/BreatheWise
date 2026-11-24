@@ -1,0 +1,842 @@
+import { useState, useEffect, useRef, useCallback, type FormEvent } from 'react'
+import {
+  interpretText,
+  replyToClarification,
+  applyProposal,
+  rejectProposal,
+  listHouseholdActivities,
+  manualCreateActivity,
+  type AssistantInterpretationResponse,
+  type ProposalApplyResponse,
+  type ProposalRejectResponse,
+  type SavedActivity,
+  type CreateActivityPreview,
+  type UpdateActivityPreview,
+} from '../../api/assistant'
+import { ApiError } from '../../api/client'
+import './TypedAssistantSection.css'
+
+interface TypedAssistantSectionProps {
+  householdId: string
+  householdTimezone?: string
+  householdName?: string
+}
+
+export function TypedAssistantSection({
+  householdId,
+  householdTimezone = 'Asia/Kolkata',
+  householdName = 'Household',
+}: TypedAssistantSectionProps) {
+  // Input state
+  const [inputText, setInputText] = useState('')
+  const [clarificationReply, setClarificationReply] = useState('')
+  const [rejectReason, setRejectReason] = useState('')
+
+  // Workflow & interpretation response state
+  const [activeResponse, setActiveResponse] = useState<AssistantInterpretationResponse | null>(null)
+  const [lastCommittedResult, setLastCommittedResult] = useState<ProposalApplyResponse | null>(null)
+  const [lastRejectedResult, setLastRejectedResult] = useState<ProposalRejectResponse | null>(null)
+
+  // Loading & network state
+  const [isLoading, setIsLoading] = useState(false)
+  const [isApplying, setIsApplying] = useState(false)
+  const [isRejecting, setIsRejecting] = useState(false)
+  const [generalError, setGeneralError] = useState<string | null>(null)
+  const [saveUnknownState, setSaveUnknownState] = useState<boolean>(false)
+
+  // Activities inspection drawer
+  const [showActivities, setShowActivities] = useState(false)
+  const [activitiesList, setActivitiesList] = useState<SavedActivity[]>([])
+  const [isLoadingActivities, setIsLoadingActivities] = useState(false)
+
+  // Manual fallback create modal/form state
+  const [showManualCreate, setShowManualCreate] = useState(false)
+  const [manualTitle, setManualTitle] = useState('')
+  const [manualDate, setManualDate] = useState('')
+
+  // Abort controller refs for in-flight requests and household isolation
+  const activeAbortCtrl = useRef<AbortController | null>(null)
+  const activeHouseholdIdRef = useRef(householdId)
+
+  // Clear household-scoped UI state and stop obsolete requests on context change
+  useEffect(() => {
+    if (activeHouseholdIdRef.current !== householdId) {
+      if (activeAbortCtrl.current) {
+        activeAbortCtrl.current.abort()
+        activeAbortCtrl.current = null
+      }
+      activeHouseholdIdRef.current = householdId
+      setInputText('')
+      setClarificationReply('')
+      setActiveResponse(null)
+      setLastCommittedResult(null)
+      setLastRejectedResult(null)
+      setGeneralError(null)
+      setSaveUnknownState(false)
+      setActivitiesList([])
+      setShowActivities(false)
+    }
+  }, [householdId])
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (activeAbortCtrl.current) {
+        activeAbortCtrl.current.abort()
+      }
+    }
+  }, [])
+
+  // Load activities list
+  const refreshActivities = useCallback(async () => {
+    setIsLoadingActivities(true)
+    try {
+      const res = await listHouseholdActivities(householdId)
+      if (activeHouseholdIdRef.current === householdId) {
+        setActivitiesList(res.activities)
+      }
+    } catch {
+      if (activeHouseholdIdRef.current === householdId) {
+        setGeneralError('Could not fetch saved activities.')
+      }
+    } finally {
+      if (activeHouseholdIdRef.current === householdId) {
+        setIsLoadingActivities(false)
+      }
+    }
+  }, [householdId])
+
+  // Submit typed natural-language request
+  const handleSubmitPrompt = async (e: FormEvent) => {
+    e.preventDefault()
+    const trimmed = inputText.trim()
+    if (!trimmed || isLoading) return
+
+    setGeneralError(null)
+    setSaveUnknownState(false)
+    setIsLoading(true)
+
+    // Abort prior request
+    if (activeAbortCtrl.current) {
+      activeAbortCtrl.current.abort()
+    }
+    const ctrl = new AbortController()
+    activeAbortCtrl.current = ctrl
+
+    try {
+      const res = await interpretText(
+        householdId,
+        { text: trimmed, timezone: householdTimezone },
+        ctrl.signal
+      )
+      if (activeHouseholdIdRef.current === householdId) {
+        setActiveResponse(res)
+        setLastCommittedResult(null)
+        setLastRejectedResult(null)
+      }
+    } catch (err: unknown) {
+      if (activeHouseholdIdRef.current === householdId) {
+        if (err instanceof ApiError) {
+          if (err.isAborted) return
+          if (err.isTimeout) {
+            setGeneralError('Request timed out. LM Studio took too long to reply. Your typed input is preserved.')
+          } else {
+            setGeneralError(err.message || 'Assistant request failed.')
+          }
+        } else {
+          setGeneralError('An unexpected error occurred.')
+        }
+      }
+    } finally {
+      if (activeHouseholdIdRef.current === householdId) {
+        setIsLoading(false)
+        activeAbortCtrl.current = null
+      }
+    }
+  }
+
+  // Answer clarification question
+  const handleReplyClarification = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!activeResponse || activeResponse.result_kind !== 'clarify') return
+    const trimmed = clarificationReply.trim()
+    if (!trimmed || isLoading) return
+
+    setGeneralError(null)
+    setIsLoading(true)
+
+    if (activeAbortCtrl.current) {
+      activeAbortCtrl.current.abort()
+    }
+    const ctrl = new AbortController()
+    activeAbortCtrl.current = ctrl
+
+    try {
+      const res = await replyToClarification(
+        householdId,
+        {
+          workflow_id: activeResponse.workflow_id,
+          expected_revision: activeResponse.workflow_revision,
+          clarification_id: activeResponse.clarification_id,
+          reply_text: trimmed,
+        },
+        ctrl.signal
+      )
+      if (activeHouseholdIdRef.current === householdId) {
+        setActiveResponse(res)
+        setClarificationReply('')
+      }
+    } catch (err: unknown) {
+      if (activeHouseholdIdRef.current === householdId) {
+        if (err instanceof ApiError && !err.isAborted) {
+          setGeneralError(err.message || 'Failed to submit clarification.')
+        }
+      }
+    } finally {
+      if (activeHouseholdIdRef.current === householdId) {
+        setIsLoading(false)
+        activeAbortCtrl.current = null
+      }
+    }
+  }
+
+  // Explicit proposal Save/Apply
+  const handleApplyProposal = async () => {
+    if (!activeResponse || activeResponse.result_kind !== 'proposal_preview') return
+    if (isApplying) return
+
+    setGeneralError(null)
+    setIsApplying(true)
+    setSaveUnknownState(false)
+
+    try {
+      const res = await applyProposal(
+        householdId,
+        activeResponse.proposal_id,
+        activeResponse.workflow_revision
+      )
+      if (activeHouseholdIdRef.current === householdId) {
+        setLastCommittedResult(res)
+        setActiveResponse(null) // Cleared out of pending review
+        // Auto-refresh activities list if visible
+        if (showActivities) {
+          refreshActivities()
+        }
+      }
+    } catch (err: unknown) {
+      if (activeHouseholdIdRef.current === householdId) {
+        if (err instanceof ApiError) {
+          if (err.isTimeout || err.isNetworkError) {
+            setSaveUnknownState(true)
+            setGeneralError(
+              'Network connection timed out or dropped while saving. The proposal may have committed. You can safely retry "Save Proposal" to recover the saved state.'
+            )
+          } else if (err.status === 409) {
+            setGeneralError(
+              typeof err.detail === 'string'
+                ? err.detail
+                : 'Concurrency or expiration conflict: The proposal or underlying activity has changed.'
+            )
+          } else {
+            setGeneralError(err.message || 'Failed to save proposal.')
+          }
+        } else {
+          setGeneralError('An unexpected error occurred while saving.')
+        }
+      }
+    } finally {
+      if (activeHouseholdIdRef.current === householdId) {
+        setIsApplying(false)
+      }
+    }
+  }
+
+  // Explicit proposal Reject
+  const handleRejectProposal = async () => {
+    if (!activeResponse || activeResponse.result_kind !== 'proposal_preview') return
+    if (isRejecting) return
+
+    setGeneralError(null)
+    setIsRejecting(true)
+
+    try {
+      const res = await rejectProposal(
+        householdId,
+        activeResponse.proposal_id,
+        activeResponse.workflow_revision,
+        rejectReason.trim() || undefined
+      )
+      if (activeHouseholdIdRef.current === householdId) {
+        setLastRejectedResult(res)
+        setActiveResponse(null)
+        setRejectReason('')
+      }
+    } catch (err: unknown) {
+      if (activeHouseholdIdRef.current === householdId) {
+        if (err instanceof ApiError) {
+          setGeneralError(err.message || 'Failed to reject proposal.')
+        } else {
+          setGeneralError('An unexpected error occurred while rejecting.')
+        }
+      }
+    } finally {
+      if (activeHouseholdIdRef.current === householdId) {
+        setIsRejecting(false)
+      }
+    }
+  }
+
+  // Manual fallback create
+  const handleManualCreateSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!manualTitle.trim()) return
+
+    setIsLoading(true)
+    setGeneralError(null)
+    try {
+      await manualCreateActivity(householdId, {
+        title: manualTitle.trim(),
+        scheduled_date: manualDate || null,
+        subject_type: 'adult',
+      })
+      setManualTitle('')
+      setManualDate('')
+      setShowManualCreate(false)
+      if (showActivities) {
+        refreshActivities()
+      }
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setGeneralError(err.message || 'Manual create failed.')
+      }
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  // Cancel in-flight assistant request
+  const handleCancelRequest = () => {
+    if (activeAbortCtrl.current) {
+      activeAbortCtrl.current.abort()
+      activeAbortCtrl.current = null
+      setIsLoading(false)
+      setGeneralError('Request cancelled by user.')
+    }
+  }
+
+  // Reset workflow
+  const handleResetWorkflow = () => {
+    handleCancelRequest()
+    setActiveResponse(null)
+    setLastCommittedResult(null)
+    setLastRejectedResult(null)
+    setGeneralError(null)
+    setSaveUnknownState(false)
+  }
+
+  return (
+    <section className="dashboard-card assistant-container" aria-labelledby="assistant-heading">
+      {/* Header */}
+      <div className="assistant-header">
+        <div>
+          <h2 id="assistant-heading" className="assistant-title">
+            Typed Assistant (Phase 2C)
+          </h2>
+          <p className="assistant-subtitle">
+            Natural-language activity creation and updates in {householdName} ({householdTimezone}).
+          </p>
+        </div>
+        <div className="assistant-actions-top">
+          <button
+            type="button"
+            className="assistant-btn-secondary"
+            onClick={() => {
+              const next = !showActivities
+              setShowActivities(next)
+              if (next) refreshActivities()
+            }}
+          >
+            {showActivities ? 'Hide Activities' : 'Inspect Activities'}
+          </button>
+          <button
+            type="button"
+            className="assistant-btn-secondary"
+            onClick={() => setShowManualCreate((prev) => !prev)}
+          >
+            {showManualCreate ? 'Close Manual' : 'Manual Create'}
+          </button>
+          {(activeResponse || lastCommittedResult || lastRejectedResult) && (
+            <button
+              type="button"
+              className="assistant-btn-secondary"
+              onClick={handleResetWorkflow}
+            >
+              New Request
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Manual Fallback Structured Form */}
+      {showManualCreate && (
+        <form onSubmit={handleManualCreateSubmit} className="assistant-card" style={{ background: 'var(--color-warm-muted)' }}>
+          <h3 style={{ margin: 0, fontSize: '0.875rem' }}>Manual Activity Create (Provider Fallback)</h3>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <input
+              type="text"
+              placeholder="Activity Title *"
+              value={manualTitle}
+              onChange={(e) => setManualTitle(e.target.value)}
+              required
+              style={{ flex: 1, padding: '0.4rem', borderRadius: 4, border: '1px solid var(--color-warm-border)' }}
+            />
+            <input
+              type="date"
+              value={manualDate}
+              onChange={(e) => setManualDate(e.target.value)}
+              style={{ padding: '0.4rem', borderRadius: 4, border: '1px solid var(--color-warm-border)' }}
+            />
+            <button
+              type="submit"
+              disabled={isLoading || !manualTitle.trim()}
+              className="assistant-submit-btn"
+            >
+              Save Manually
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Announcements: Error / Timeout / Unknown State */}
+      {generalError && (
+        <div className="assistant-banner assistant-banner-error" role="alert">
+          <strong>Notice:</strong> {generalError}
+        </div>
+      )}
+
+      {/* Announcements: Committed Result Confirmation */}
+      {lastCommittedResult && (
+        <div className="assistant-banner assistant-banner-success" role="status">
+          <strong>
+            {lastCommittedResult.is_replayed ? 'Committed Result Recovered:' : 'Activity Saved:'}
+          </strong>{' '}
+          {lastCommittedResult.message}
+          <div style={{ fontSize: '0.75rem', marginTop: '0.25rem' }}>
+            Activity ID: <code>{lastCommittedResult.activity_id}</code> | Committed at:{' '}
+            {new Date(lastCommittedResult.applied_at).toLocaleTimeString()}
+          </div>
+        </div>
+      )}
+
+      {/* Announcements: Rejected Result Confirmation */}
+      {lastRejectedResult && (
+        <div className="assistant-banner assistant-banner-info" role="status">
+          <strong>Proposal Discarded:</strong> {lastRejectedResult.message}
+          <div style={{ fontSize: '0.75rem', marginTop: '0.25rem' }}>
+            Zero activities or events were changed.
+          </div>
+        </div>
+      )}
+
+      {/* Prompt Form */}
+      <form onSubmit={handleSubmitPrompt} className="assistant-input-form">
+        <label htmlFor="assistant-input" style={{ fontSize: '0.8125rem', fontWeight: 500 }}>
+          Enter a request (e.g., &quot;Schedule yoga tomorrow at 8am&quot; or &quot;Move yoga to 9am&quot;)
+        </label>
+        <textarea
+          id="assistant-input"
+          className="assistant-textarea"
+          value={inputText}
+          onChange={(e) => setInputText(e.target.value)}
+          placeholder="Type your request here..."
+          disabled={isLoading || isApplying || isRejecting}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault()
+              handleSubmitPrompt(e)
+            }
+          }}
+        />
+        <div className="assistant-form-footer">
+          <span className="assistant-hint">Press Enter to submit, Shift+Enter for new line.</span>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            {isLoading && (
+              <button
+                type="button"
+                className="assistant-btn-secondary"
+                onClick={handleCancelRequest}
+              >
+                Cancel
+              </button>
+            )}
+            <button
+              type="submit"
+              className="assistant-submit-btn"
+              disabled={isLoading || !inputText.trim()}
+            >
+              {isLoading ? 'Interpreting...' : 'Submit Request'}
+            </button>
+          </div>
+        </div>
+      </form>
+
+      {/* Active Result Rendering */}
+      {activeResponse && (
+        <div className="assistant-active-result" aria-live="polite">
+          {/* A. Pending Proposal Review */}
+          {activeResponse.result_kind === 'proposal_preview' && (
+            <div className="assistant-card" data-testid="proposal-review-card">
+              <div className="assistant-card-header">
+                <div>
+                  <span className="assistant-badge badge-review">Pending Review</span>
+                  <span style={{ fontSize: '0.8125rem', fontWeight: 600, marginLeft: '0.5rem' }}>
+                    {activeResponse.operation.operation === 'create_activity'
+                      ? 'New Activity Proposal'
+                      : 'Edit Activity Proposal'}
+                  </span>
+                </div>
+                <span style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+                  Expires: {new Date(activeResponse.expires_at).toLocaleTimeString()}
+                </span>
+              </div>
+
+              {activeResponse.operation.operation === 'create_activity' && (
+                <CreateProposalView preview={activeResponse.operation} timezone={householdTimezone} />
+              )}
+
+              {activeResponse.operation.operation === 'update_activity' && (
+                <UpdateProposalView preview={activeResponse.operation} timezone={householdTimezone} />
+              )}
+
+              {/* Actions */}
+              <div style={{ marginTop: '0.5rem' }}>
+                <label htmlFor="reject-reason-input" style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+                  Optional reason if rejecting:
+                </label>
+                <input
+                  id="reject-reason-input"
+                  type="text"
+                  placeholder="e.g., Wrong time or cancelled"
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '0.35rem', fontSize: '0.8125rem', borderRadius: 4, border: '1px solid var(--color-warm-border)', marginTop: '0.2rem' }}
+                />
+              </div>
+
+              <div className="assistant-card-actions">
+                <button
+                  type="button"
+                  className="assistant-btn-apply"
+                  onClick={handleApplyProposal}
+                  disabled={isApplying || isRejecting}
+                >
+                  {isApplying ? 'Saving...' : saveUnknownState ? 'Retry Save (Recover)' : 'Save Proposal'}
+                </button>
+                <button
+                  type="button"
+                  className="assistant-btn-reject"
+                  onClick={handleRejectProposal}
+                  disabled={isApplying || isRejecting}
+                >
+                  {isRejecting ? 'Rejecting...' : 'Reject & Discard'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* B. Clarification Required */}
+          {activeResponse.result_kind === 'clarify' && (
+            <div className="assistant-card" data-testid="clarification-card">
+              <div className="assistant-card-header">
+                <div>
+                  <span className="assistant-badge badge-clarify">Clarification</span>
+                  <span style={{ fontSize: '0.8125rem', fontWeight: 600, marginLeft: '0.5rem' }}>
+                    Turn #{activeResponse.turn_number}
+                  </span>
+                </div>
+              </div>
+              <p style={{ margin: '0.25rem 0', fontSize: '0.875rem', fontWeight: 500 }}>
+                {activeResponse.question}
+              </p>
+
+              {/* Candidate options if provided */}
+              {activeResponse.candidate_activities.length > 0 && (
+                <div>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+                    Possible candidate matches:
+                  </span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.35rem' }}>
+                    {activeResponse.candidate_activities.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className="assistant-btn-secondary"
+                        style={{ textAlign: 'left', padding: '0.4rem 0.6rem' }}
+                        onClick={() => setClarificationReply(c.title)}
+                      >
+                        <strong>{c.title}</strong>{' '}
+                        {c.scheduled_date ? `(${c.scheduled_date})` : ''} [{c.status}]
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleReplyClarification} style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+                <input
+                  type="text"
+                  placeholder="Type your answer to clarify..."
+                  value={clarificationReply}
+                  onChange={(e) => setClarificationReply(e.target.value)}
+                  disabled={isLoading}
+                  style={{ flex: 1, padding: '0.45rem', fontSize: '0.875rem', borderRadius: 4, border: '1px solid var(--color-warm-border)' }}
+                />
+                <button
+                  type="submit"
+                  className="assistant-submit-btn"
+                  disabled={isLoading || !clarificationReply.trim()}
+                >
+                  {isLoading ? 'Submitting...' : 'Reply'}
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* C. Query Result (Read-Only) */}
+          {activeResponse.result_kind === 'query_result' && (
+            <div className="assistant-card" data-testid="query-result-card">
+              <div className="assistant-card-header">
+                <div>
+                  <span className="assistant-badge badge-query">Query Results</span>
+                  <span style={{ fontSize: '0.8125rem', fontWeight: 600, marginLeft: '0.5rem' }}>
+                    {activeResponse.total_matches} match{activeResponse.total_matches === 1 ? '' : 'es'} found
+                  </span>
+                </div>
+              </div>
+              {activeResponse.notice && (
+                <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--color-ink-muted)' }}>
+                  {activeResponse.notice}
+                </p>
+              )}
+              {activeResponse.matching_activities.length === 0 ? (
+                <p style={{ fontStyle: 'italic', fontSize: '0.8125rem', color: 'var(--color-ink-muted)' }}>
+                  No activities matched your query in this household.
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                  {activeResponse.matching_activities.map((m) => (
+                    <div key={m.id} className="activity-row-item">
+                      <div>
+                        <strong>{m.title}</strong>
+                        {m.location && <span> &bull; {m.location}</span>}
+                      </div>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+                        {m.scheduled_date || (m.scheduled_start ? new Date(m.scheduled_start).toLocaleString() : 'Unscheduled')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* D. No Action / Negation / Unsupported */}
+          {activeResponse.result_kind === 'no_action' && (
+            <div className="assistant-card" data-testid="no-action-card">
+              <div className="assistant-card-header">
+                <span className="assistant-badge badge-rejected">No Action Taken</span>
+              </div>
+              <p style={{ margin: 0, fontSize: '0.875rem' }}>{activeResponse.reason}</p>
+              {activeResponse.preserved_intent && (
+                <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+                  Preserved Intent: {activeResponse.preserved_intent}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* E. Error Response */}
+          {activeResponse.result_kind === 'error' && (
+            <div className="assistant-card" style={{ borderColor: 'var(--color-error-border)' }} data-testid="error-card">
+              <div className="assistant-card-header">
+                <span className="assistant-badge" style={{ background: '#fee2e2', color: 'var(--color-error-text)' }}>
+                  {activeResponse.error_code}
+                </span>
+              </div>
+              <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--color-error-text)' }}>
+                {activeResponse.message}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Activities Inspector Drawer */}
+      {showActivities && (
+        <div className="saved-activities-drawer">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600 }}>
+              Household Activities ({activitiesList.length})
+            </h3>
+            <button
+              type="button"
+              className="assistant-btn-secondary"
+              onClick={refreshActivities}
+              disabled={isLoadingActivities}
+            >
+              {isLoadingActivities ? 'Refreshing...' : 'Refresh List'}
+            </button>
+          </div>
+
+          <div className="activities-grid">
+            {activitiesList.length === 0 ? (
+              <p style={{ fontSize: '0.8125rem', color: 'var(--color-ink-muted)', fontStyle: 'italic' }}>
+                No activities currently saved in this household.
+              </p>
+            ) : (
+              activitiesList.map((act) => (
+                <div key={act.id} className="activity-row-item">
+                  <div>
+                    <strong>{act.title}</strong>
+                    {act.description && (
+                      <div style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+                        {act.description}
+                      </div>
+                    )}
+                    {act.location && (
+                      <div style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+                        📍 {act.location}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <span className="assistant-badge" style={{ background: '#e2ede8', color: '#163329' }}>
+                      v{act.version}
+                    </span>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)', marginTop: '0.2rem' }}>
+                      {act.scheduled_date
+                        ? `Date: ${act.scheduled_date}`
+                        : act.scheduled_start
+                        ? `Time: ${new Date(act.scheduled_start).toLocaleTimeString()}`
+                        : 'Unscheduled'}
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function CreateProposalView({
+  preview,
+  timezone,
+}: {
+  preview: CreateActivityPreview
+  timezone: string
+}) {
+  return (
+    <table className="assistant-diff-table">
+      <tbody>
+        <tr>
+          <th>Title</th>
+          <td>
+            <span className="assistant-diff-new">{preview.title}</span>
+          </td>
+        </tr>
+        {preview.description && (
+          <tr>
+            <th>Description</th>
+            <td>{preview.description}</td>
+          </tr>
+        )}
+        {preview.location && (
+          <tr>
+            <th>Location</th>
+            <td>{preview.location}</td>
+          </tr>
+        )}
+        <tr>
+          <th>Schedule</th>
+          <td>
+            {preview.scheduled_date && (
+              <span>Date: <strong>{preview.scheduled_date}</strong> (All-day)</span>
+            )}
+            {preview.scheduled_start && (
+              <span>
+                Start: <strong>{new Date(preview.scheduled_start).toLocaleTimeString()}</strong>{' '}
+                ({timezone})
+              </span>
+            )}
+            {!preview.scheduled_date && !preview.scheduled_start && (
+              <span style={{ fontStyle: 'italic', color: 'var(--color-ink-muted)' }}>Unscheduled</span>
+            )}
+          </td>
+        </tr>
+        <tr>
+          <th>Subject</th>
+          <td style={{ textTransform: 'capitalize' }}>{preview.subject_type}</td>
+        </tr>
+      </tbody>
+    </table>
+  )
+}
+
+function UpdateProposalView({
+  preview,
+  timezone,
+}: {
+  preview: UpdateActivityPreview
+  timezone: string
+}) {
+  const changes = preview.proposed_changes
+  const before = preview.before_state
+  const clearFields = preview.clear_fields
+
+  return (
+    <table className="assistant-diff-table">
+      <tbody>
+        <tr>
+          <th>Target Activity</th>
+          <td>
+            <code>{preview.target_activity_id}</code> (v{preview.target_version})
+          </td>
+        </tr>
+        {Object.entries(changes).map(([k, newVal]) => {
+          const oldVal = before[k]
+          let displayNew = String(newVal)
+          let displayOld = oldVal !== undefined ? String(oldVal) : '—'
+          if (k.includes('start') || k.includes('end')) {
+            try {
+              if (newVal) displayNew = new Date(String(newVal)).toLocaleTimeString() + ` (${timezone})`
+              if (oldVal) displayOld = new Date(String(oldVal)).toLocaleTimeString() + ` (${timezone})`
+            } catch {
+              // fallback
+            }
+          }
+          return (
+            <tr key={k}>
+              <th style={{ textTransform: 'capitalize' }}>{k.replace('_', ' ')}</th>
+              <td>
+                <span className="assistant-diff-old">{displayOld}</span> &rarr;{' '}
+                <span className="assistant-diff-new">{displayNew}</span>
+              </td>
+            </tr>
+          )
+        })}
+        {clearFields.map((field) => (
+          <tr key={field}>
+            <th style={{ textTransform: 'capitalize' }}>{field.replace('_', ' ')}</th>
+            <td>
+              <span className="assistant-diff-old">{String(before[field] ?? 'Set')}</span> &rarr;{' '}
+              <span style={{ color: 'var(--color-error-text)', fontStyle: 'italic' }}>[Field Cleared]</span>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}

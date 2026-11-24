@@ -49,6 +49,16 @@ class Settings(BaseSettings):
     LMSTUDIO_MAX_OUTPUT_TOKENS: int = 1024
     LMSTUDIO_MAX_CANDIDATES: int = 10
 
+    # Assistant Workflow & Proposal Expiry / Retention (Phase 2C.1)
+    # Configurable defaults (not user-approved policy):
+    # - Proposals default to 15 minutes (900 seconds)
+    # - Clarifications default to 30 minutes (1800 seconds)
+    # - Expired text retention default to 7 days (604800 seconds)
+    ASSISTANT_PROPOSAL_EXPIRY_SECONDS: int = 900
+    ASSISTANT_CLARIFICATION_EXPIRY_SECONDS: int = 1800
+    ASSISTANT_RETENTION_PURGE_SECONDS: int = 7 * 86400
+    ASSISTANT_MAX_CLARIFICATION_TURNS: int = 3
+
     @model_validator(mode="after")
     def check_production_safety(self) -> Settings:
         if self.APP_ENV == "production":
