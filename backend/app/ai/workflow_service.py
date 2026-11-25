@@ -79,6 +79,20 @@ def ensure_utc(dt: datetime | None) -> datetime | None:
     return dt
 
 
+def resolve_local_to_utc(dt: datetime | None, tz_name: str) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            tz = ZoneInfo(tz_name or "UTC")
+        except ZoneInfoNotFoundError:
+            tz = UTC
+        return dt.replace(tzinfo=tz).astimezone(UTC)
+    return dt.astimezone(UTC)
+
+
 class WorkflowService:
     @classmethod
     def enforce_expiry_on_workflow(
@@ -273,8 +287,16 @@ class WorkflowService:
                 "subject_user_id": str(operation.subject_user_id) if operation.subject_user_id else None,
                 "subject_child_id": str(operation.subject_child_id) if operation.subject_child_id else None,
                 "scheduled_date": operation.scheduled_date.isoformat() if operation.scheduled_date else None,
-                "scheduled_start": operation.scheduled_start.isoformat() if operation.scheduled_start else None,
-                "scheduled_end": operation.scheduled_end.isoformat() if operation.scheduled_end else None,
+                "scheduled_start": (
+                    resolve_local_to_utc(operation.scheduled_start, timezone).isoformat()
+                    if operation.scheduled_start
+                    else None
+                ),
+                "scheduled_end": (
+                    resolve_local_to_utc(operation.scheduled_end, timezone).isoformat()
+                    if operation.scheduled_end
+                    else None
+                ),
             }
             evidence = [ev.model_dump() for ev in operation.evidence]
         elif isinstance(operation, UpdateActivityPreview):

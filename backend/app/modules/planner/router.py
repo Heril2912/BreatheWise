@@ -12,6 +12,8 @@ from app.modules.planner.schemas import (
     ActivityCompleteRequest,
     ActivityListQuery,
     ActivityListResponse,
+    ActivityPermanentDeleteRequest,
+    ActivityPermanentDeleteResponse,
     ActivityReopenRequest,
     ActivityResponse,
     ActivityStatusEnum,
@@ -140,6 +142,26 @@ def update_activity(
     db.commit()
     db.refresh(updated_activity)
     return ActivityResponse.model_validate(updated_activity)
+
+
+@router.post("/permanent-delete", response_model=ActivityPermanentDeleteResponse)
+def permanent_delete_activities(
+    household_id: uuid.UUID,
+    req: ActivityPermanentDeleteRequest,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ActivityPermanentDeleteResponse:
+    """Permanently delete a bounded batch of activities from the database."""
+    user, _ = auth
+    result = ActivityService.permanent_delete_activities(
+        db=db,
+        household_id=household_id,
+        actor=user,
+        req=req,
+    )
+    db.commit()
+    return result
 
 
 # -------------------------------------------------------------------------

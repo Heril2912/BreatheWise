@@ -931,3 +931,28 @@ export async function cancelActivity(
     signal
   )
 }
+
+export interface PermanentDeleteActivityItem {
+  activity_id: string
+  expected_version: number
+}
+
+export interface PermanentDeleteActivitiesResponse {
+  deleted_ids: string[]
+  deleted_count: number
+}
+
+export async function permanentDeleteActivities(
+  householdId: string,
+  items: PermanentDeleteActivityItem[],
+  signal?: AbortSignal
+): Promise<PermanentDeleteActivitiesResponse> {
+  return apiClient<PermanentDeleteActivitiesResponse>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/activities/permanent-delete`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+      signal,
+    }
+  )
+}

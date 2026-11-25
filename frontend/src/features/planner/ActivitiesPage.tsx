@@ -4,6 +4,7 @@ import {
   createActivity,
   fetchActivitiesList,
   fetchActivityDetail,
+  permanentDeleteActivities,
   updateActivity,
   type ActivityStatus,
   type ManualUpdateActivityPayload,
@@ -51,7 +52,7 @@ function formatScheduleLabel(a: SavedActivity, timeZone: string): string {
     }
   }
   if (a.scheduled_date) {
-    return `${a.scheduled_date} (All day)`
+    return `${a.scheduled_date} (Time not set)`
   }
   return 'Not scheduled'
 }
@@ -96,6 +97,14 @@ export function ActivitiesPage({
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [cancelling, setCancelling] = useState(false)
 
+  // Checkbox selection & permanent delete state
+  const [selectedIds, setSelectedIds] = useState<Record<string, number>>({})
+  const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const selectAllRef = useRef<HTMLInputElement | null>(null)
+  const deleteCancelBtnRef = useRef<HTMLButtonElement | null>(null)
+
   const listAbortRef = useRef<AbortController | null>(null)
   const detailAbortRef = useRef<AbortController | null>(null)
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -109,6 +118,85 @@ export function ActivitiesPage({
     }, 250)
     return () => clearTimeout(t)
   }, [searchInput])
+
+  // Clear selection when household, filters, or page changes
+  useEffect(() => {
+    setSelectedIds({})
+  }, [householdId, debouncedQuery, statusFilter, datePreset, offset])
+
+  // Sync indeterminate state on header checkbox
+  const selectedOnPage = activities.filter((a) => selectedIds[a.id] !== undefined)
+  const allOnPageSelected = activities.length > 0 && selectedOnPage.length === activities.length
+  const someOnPageSelected = selectedOnPage.length > 0 && selectedOnPage.length < activities.length
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someOnPageSelected
+    }
+  }, [someOnPageSelected])
+
+  useEffect(() => {
+    if (confirmPermanentDelete) {
+      deleteCancelBtnRef.current?.focus()
+    }
+  }, [confirmPermanentDelete])
+
+  const toggleSelectAllOnPage = () => {
+    if (allOnPageSelected) {
+      setSelectedIds({})
+    } else {
+      const next: Record<string, number> = {}
+      for (const a of activities) {
+        next[a.id] = a.version
+      }
+      setSelectedIds(next)
+    }
+  }
+
+  const toggleSelectRow = (a: SavedActivity) => {
+    setSelectedIds((prev) => {
+      const next = { ...prev }
+      if (next[a.id] !== undefined) {
+        delete next[a.id]
+      } else {
+        next[a.id] = a.version
+      }
+      return next
+    })
+  }
+
+  const handleConfirmPermanentDelete = async () => {
+    if (selectedOnPage.length === 0) return
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      const items = selectedOnPage.map((a) => ({
+        activity_id: a.id,
+        expected_version: selectedIds[a.id] ?? a.version,
+      }))
+      const res = await permanentDeleteActivities(householdId, items)
+      const deletedSet = new Set(res.deleted_ids)
+      if (selectedActivity && deletedSet.has(selectedActivity.id)) {
+        closeDetail()
+      }
+      setSelectedIds({})
+      setConfirmPermanentDelete(false)
+      setNotice(
+        `Permanently deleted ${res.deleted_count} ${res.deleted_count === 1 ? 'activity' : 'activities'}.`
+      )
+      if (activities.length === res.deleted_count && offset > 0) {
+        setOffset(Math.max(0, offset - PAGE_LIMIT))
+      } else {
+        await loadActivities()
+      }
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Could not permanently delete selected activities.'
+      )
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   // Reset scoped state on household switch
   useEffect(() => {
@@ -461,6 +549,38 @@ export function ActivitiesPage({
         </div>
       )}
 
+      {activities.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            marginBottom: '0.75rem',
+          }}
+        >
+          <span style={{ fontSize: '0.875rem', color: 'var(--text-muted, #52525b)' }}>
+            {selectedOnPage.length} selected
+          </span>
+          <button
+            type="button"
+            className="activities-row-btn"
+            disabled={selectedOnPage.length === 0 || deleting}
+            onClick={() => {
+              setDeleteError(null)
+              setConfirmPermanentDelete(true)
+            }}
+            style={{
+              color: selectedOnPage.length > 0 ? '#b91c1c' : undefined,
+              borderColor: selectedOnPage.length > 0 ? '#fca5a5' : undefined,
+            }}
+          >
+            Delete selected
+          </button>
+        </div>
+      )}
+
       {loading && activities.length === 0 ? (
         <div className="activities-empty">Loading activities…</div>
       ) : activities.length === 0 ? (
@@ -472,6 +592,15 @@ export function ActivitiesPage({
           <table className="activities-table">
             <thead>
               <tr>
+                <th style={{ width: '2.5rem' }}>
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    aria-label="Select all activities on this page"
+                    checked={allOnPageSelected}
+                    onChange={toggleSelectAllOnPage}
+                  />
+                </th>
                 <th>Title</th>
                 <th>Schedule</th>
                 <th>Status</th>
@@ -479,22 +608,34 @@ export function ActivitiesPage({
               </tr>
             </thead>
             <tbody>
-              {activities.map((a) => (
-                <tr key={a.id}>
-                  <td>{a.title}</td>
-                  <td>{formatScheduleLabel(a, householdTimezone)}</td>
-                  <td>{a.status.replace('_', ' ')}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="activities-row-btn"
-                      onClick={(e) => void openDetail(a.id, e.currentTarget)}
-                    >
-                      Details
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {activities.map((a) => {
+                const scheduleLabel = formatScheduleLabel(a, householdTimezone)
+                const isChecked = selectedIds[a.id] !== undefined
+                return (
+                  <tr key={a.id}>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${a.title}, ${scheduleLabel}`}
+                        checked={isChecked}
+                        onChange={() => toggleSelectRow(a)}
+                      />
+                    </td>
+                    <td>{a.title}</td>
+                    <td>{scheduleLabel}</td>
+                    <td>{a.status.replace('_', ' ')}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="activities-row-btn"
+                        onClick={(e) => void openDetail(a.id, e.currentTarget)}
+                      >
+                        Details
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -523,6 +664,78 @@ export function ActivitiesPage({
           </button>
         </div>
       </div>
+
+      {confirmPermanentDelete && (
+        <div
+          className="activities-drawer-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deleting) {
+              setConfirmPermanentDelete(false)
+            }
+          }}
+        >
+          <div
+            className="activities-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="permanent-delete-dialog-title"
+          >
+            <div className="activities-drawer-header">
+              <strong id="permanent-delete-dialog-title">
+                Permanently delete {selectedOnPage.length}{' '}
+                {selectedOnPage.length === 1 ? 'activity' : 'activities'}?
+              </strong>
+              <button
+                type="button"
+                className="activities-row-btn"
+                disabled={deleting}
+                onClick={() => setConfirmPermanentDelete(false)}
+              >
+                Close
+              </button>
+            </div>
+            <p style={{ marginTop: 0 }}>
+              This permanently deletes the selected activities and cannot be undone.
+            </p>
+            <ul style={{ paddingLeft: '1.25rem', marginBottom: '1rem' }}>
+              {selectedOnPage.map((a) => (
+                <li key={a.id} style={{ marginBottom: '0.25rem' }}>
+                  <strong>{a.title}</strong> — {formatScheduleLabel(a, householdTimezone)}
+                </li>
+              ))}
+            </ul>
+            {deleteError && (
+              <div className="activities-error" role="alert" style={{ marginBottom: '0.75rem' }}>
+                {deleteError}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+              <button
+                ref={deleteCancelBtnRef}
+                type="button"
+                className="activities-row-btn"
+                disabled={deleting}
+                onClick={() => setConfirmPermanentDelete(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="activities-row-btn"
+                disabled={deleting}
+                onClick={() => void handleConfirmPermanentDelete()}
+                style={{
+                  color: '#ffffff',
+                  backgroundColor: '#b91c1c',
+                  borderColor: '#b91c1c',
+                }}
+              >
+                {deleting ? 'Deleting…' : 'Permanently delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {(selectedActivity || detailLoading || detailError) && (
         <div

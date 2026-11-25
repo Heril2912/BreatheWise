@@ -337,6 +337,27 @@ class ActivityListResponse(BaseModel):
     offset: int
 
 
+class ActivityPermanentDeleteItem(BaseModel):
+    activity_id: uuid.UUID
+    expected_version: int = Field(ge=1)
+
+
+class ActivityPermanentDeleteRequest(BaseModel):
+    items: list[ActivityPermanentDeleteItem] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def validate_unique_ids(self) -> "ActivityPermanentDeleteRequest":
+        ids = [item.activity_id for item in self.items]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Duplicate activity_id values are not allowed.")
+        return self
+
+
+class ActivityPermanentDeleteResponse(BaseModel):
+    deleted_ids: list[uuid.UUID]
+    deleted_count: int
+
+
 # -------------------------------------------------------------------------
 # Future Assistant & Proposal Contracts (Provider-Independent)
 # -------------------------------------------------------------------------

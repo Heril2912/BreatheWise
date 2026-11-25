@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.modules.households.models import (
@@ -24,6 +24,8 @@ from app.modules.planner.models import (
 )
 from app.modules.planner.schemas import (
     ActivityListQuery,
+    ActivityPermanentDeleteRequest,
+    ActivityPermanentDeleteResponse,
     ManualCreateActivityRequest,
     ManualUpdateActivityRequest,
     SubjectTypeEnum,
@@ -40,6 +42,26 @@ def ensure_utc(dt: datetime | None) -> datetime | None:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
     return dt
+
+
+def resolve_household_datetime(
+    db: Session, household_id: uuid.UUID, dt: datetime | None
+) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(UTC)
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    from app.modules.households.models import Household
+
+    tz_name = db.execute(
+        select(Household.timezone).where(Household.id == household_id)
+    ).scalar_one_or_none()
+    try:
+        tz = ZoneInfo(tz_name or "UTC")
+    except ZoneInfoNotFoundError:
+        tz = UTC
+    return dt.replace(tzinfo=tz).astimezone(UTC)
 
 
 class ActivityService:
@@ -253,8 +275,8 @@ class ActivityService:
             location=req.location,
             status=ActivityStatus.PLANNED.value,
             scheduled_date=req.scheduled_date,
-            scheduled_start=ensure_utc(req.scheduled_start),
-            scheduled_end=ensure_utc(req.scheduled_end),
+            scheduled_start=resolve_household_datetime(db, household_id, req.scheduled_start),
+            scheduled_end=resolve_household_datetime(db, household_id, req.scheduled_end),
             version=1,
         )
         db.add(activity)
@@ -527,13 +549,13 @@ class ActivityService:
                 activity.scheduled_end = None
 
             if req.scheduled_start is not None:
-                new_start = ensure_utc(req.scheduled_start)
+                new_start = resolve_household_datetime(db, household_id, req.scheduled_start)
                 changed_fields["scheduled_start"] = {"old": activity.scheduled_start.isoformat() if activity.scheduled_start else None, "new": new_start.isoformat()}
                 activity.scheduled_start = new_start
                 activity.scheduled_date = None
 
             if req.scheduled_end is not None:
-                new_end = ensure_utc(req.scheduled_end)
+                new_end = resolve_household_datetime(db, household_id, req.scheduled_end)
                 changed_fields["scheduled_end"] = {"old": activity.scheduled_end.isoformat() if activity.scheduled_end else None, "new": new_end.isoformat()}
                 activity.scheduled_end = new_end
 
@@ -573,3 +595,74 @@ class ActivityService:
         db.flush()
 
         return activity
+
+    @classmethod
+    def permanent_delete_activities(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor: User,
+        req: ActivityPermanentDeleteRequest,
+    ) -> ActivityPermanentDeleteResponse:
+        """
+        Permanently delete a bounded batch of activities and their owned dependents
+        in a single all-or-none transaction.
+        """
+        cls.verify_active_membership(db, household_id, actor.id)
+
+        target_ids = [item.activity_id for item in req.items]
+        expected_versions = {item.activity_id: item.expected_version for item in req.items}
+
+        activities = (
+            db.execute(
+                select(Activity).where(
+                    Activity.household_id == household_id,
+                    Activity.id.in_(target_ids),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        by_id = {act.id: act for act in activities}
+
+        if len(by_id) != len(target_ids):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="One or more requested activities were not found.",
+            )
+
+        for act_id in target_ids:
+            act = by_id[act_id]
+            if act.subject_type == SubjectType.ADULT.value and act.subject_user_id != actor.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Cannot permanently delete another adult's activity.",
+                )
+            cls.verify_subject_write_permission(
+                db=db,
+                household_id=household_id,
+                actor_id=actor.id,
+                subject_type=SubjectTypeEnum(act.subject_type),
+                subject_child_id=act.subject_child_id,
+            )
+            if act.version != expected_versions[act_id]:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Version conflict on one or more selected activities. Please refresh and try again.",
+                )
+
+        # Physically delete the activity rows; owned dependents (ActivityEvent,
+        # ActivityProgressReport, ActivityFocus) cascade via ON DELETE CASCADE,
+        # while proposal/clarification/idempotency references become NULL via ON DELETE SET NULL.
+        db.execute(
+            delete(Activity).where(
+                Activity.household_id == household_id,
+                Activity.id.in_(target_ids),
+            )
+        )
+        db.flush()
+
+        return ActivityPermanentDeleteResponse(
+            deleted_ids=target_ids,
+            deleted_count=len(target_ids),
+        )
