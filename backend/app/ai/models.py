@@ -57,6 +57,7 @@ class AssistantClarificationState(str, Enum):
 
 class ConversationState(str, Enum):
     ACTIVE = "active"
+    ENDED = "ended"
     RESET = "reset"
     EXPIRED = "expired"
 
@@ -100,6 +101,10 @@ class Conversation(Base):
         nullable=True,
     )
     timezone: Mapped[str] = mapped_column(String(100), default="UTC", nullable=False)
+    ask_before_saving: Mapped[bool] = mapped_column(default=False, nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     last_interaction_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )

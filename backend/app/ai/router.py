@@ -62,7 +62,13 @@ from app.ai.schemas import (
     ConversationFocusSelectPayload,
     ConversationResetPayload,
     ConversationResetResponse,
+    ConversationSessionEndPayload,
+    ConversationSessionOut,
+    ConversationSessionPolicyUpdatePayload,
+    ConversationSessionStartPayload,
     ConversationStateOut,
+    ConversationTurnRequestPayload,
+    ConversationTurnResponse,
     ConversationTurnSummary,
     CreateActivityPreview,
     InterpretationContextEnvelope,
@@ -851,6 +857,173 @@ def get_current_conversation(
     )
 
 
+# ---------------------------------------------------------------------------
+# Conversation Session & Saving Policy Endpoints (Phase 6A.1)
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/conversations/sessions",
+    response_model=ConversationSessionOut,
+    status_code=status.HTTP_200_OK,
+)
+def start_or_resume_conversation_session(
+    household_id: uuid.UUID,
+    payload: ConversationSessionStartPayload,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ConversationSessionOut:
+    """
+    Starts a new conversation session or deliberately resumes the active
+    session for the authenticated actor and household.
+    """
+    actor, _ = auth
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    from app.ai.conversation_service import ConversationService
+
+    result = ConversationService.start_or_resume_session(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+        timezone=payload.timezone,
+        resume_existing=payload.resume_existing,
+    )
+    db.commit()
+    return result
+
+
+@router.get(
+    "/conversations/sessions/{conversation_id}",
+    response_model=ConversationSessionOut,
+    status_code=status.HTTP_200_OK,
+)
+def get_conversation_session(
+    household_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    db: Session = Depends(get_db),
+) -> ConversationSessionOut:
+    """
+    Reads the current lifecycle and confirmation preference for a scoped
+    conversation session.
+    """
+    actor, _ = auth
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    from app.ai.conversation_service import ConversationService
+
+    result = ConversationService.get_session(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+        conversation_id=conversation_id,
+    )
+    db.commit()
+    return result
+
+
+@router.patch(
+    "/conversations/sessions/{conversation_id}/policy",
+    response_model=ConversationSessionOut,
+    status_code=status.HTTP_200_OK,
+)
+def update_conversation_session_policy(
+    household_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    payload: ConversationSessionPolicyUpdatePayload,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ConversationSessionOut:
+    """
+    Updates ask_before_saving on an active, non-expired conversation session.
+    Changing this preference does not apply or discard any pending proposal.
+    """
+    actor, _ = auth
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    from app.ai.conversation_service import ConversationService
+
+    result = ConversationService.update_session_policy(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+        conversation_id=conversation_id,
+        ask_before_saving=payload.ask_before_saving,
+        expected_revision=payload.expected_revision,
+    )
+    db.commit()
+    return result
+
+
+@router.post(
+    "/conversations/sessions/{conversation_id}/end",
+    response_model=ConversationSessionOut,
+    status_code=status.HTTP_200_OK,
+)
+def end_conversation_session(
+    household_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    payload: ConversationSessionEndPayload | None = None,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ConversationSessionOut:
+    """
+    Idempotently ends a conversation session without deleting saved activities
+    or claiming to roll back committed changes.
+    """
+    actor, _ = auth
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    from app.ai.conversation_service import ConversationService
+
+    result = ConversationService.end_session(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+        conversation_id=conversation_id,
+        expected_revision=payload.expected_revision if payload else None,
+    )
+    db.commit()
+    return result
+
+
+@router.post(
+    "/conversations/sessions/{conversation_id}/turns",
+    response_model=ConversationTurnResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def submit_finalized_conversation_turn(
+    household_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    payload: ConversationTurnRequestPayload,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+    service: InterpretationService = Depends(get_interpretation_service),
+) -> ConversationTurnResponse:
+    """
+    Executes a single finalized conversational turn within an authorized
+    conversation session (Phase 6A.2).
+    """
+    actor, _ = auth
+    from app.ai.turn_orchestrator import execute_finalized_turn
+
+    result = await execute_finalized_turn(
+        db=db,
+        household_id=household_id,
+        conversation_id=conversation_id,
+        actor=actor,
+        payload=payload,
+        interpretation_service=service,
+    )
+    db.commit()
+    return result
+
+
 @router.post(
     "/conversations/{conversation_id}/reset",
     response_model=ConversationResetResponse,
@@ -955,6 +1128,173 @@ def set_explicit_conversation_focus(
         actor_id=actor.id,
         conversation_id=conv.id,
     )
+
+
+# ---------------------------------------------------------------------------
+# Conversation Session & Saving Policy Endpoints (Phase 6A.1)
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/conversations/sessions",
+    response_model=ConversationSessionOut,
+    status_code=status.HTTP_200_OK,
+)
+def start_or_resume_conversation_session(
+    household_id: uuid.UUID,
+    payload: ConversationSessionStartPayload,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ConversationSessionOut:
+    """
+    Starts a new conversation session or deliberately resumes the active
+    session for the authenticated actor and household.
+    """
+    actor, _ = auth
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    from app.ai.conversation_service import ConversationService
+
+    result = ConversationService.start_or_resume_session(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+        timezone=payload.timezone,
+        resume_existing=payload.resume_existing,
+    )
+    db.commit()
+    return result
+
+
+@router.get(
+    "/conversations/sessions/{conversation_id}",
+    response_model=ConversationSessionOut,
+    status_code=status.HTTP_200_OK,
+)
+def get_conversation_session(
+    household_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    db: Session = Depends(get_db),
+) -> ConversationSessionOut:
+    """
+    Reads the current lifecycle and confirmation preference for a scoped
+    conversation session.
+    """
+    actor, _ = auth
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    from app.ai.conversation_service import ConversationService
+
+    result = ConversationService.get_session(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+        conversation_id=conversation_id,
+    )
+    db.commit()
+    return result
+
+
+@router.patch(
+    "/conversations/sessions/{conversation_id}/policy",
+    response_model=ConversationSessionOut,
+    status_code=status.HTTP_200_OK,
+)
+def update_conversation_session_policy(
+    household_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    payload: ConversationSessionPolicyUpdatePayload,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ConversationSessionOut:
+    """
+    Updates ask_before_saving on an active, non-expired conversation session.
+    Changing this preference does not apply or discard any pending proposal.
+    """
+    actor, _ = auth
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    from app.ai.conversation_service import ConversationService
+
+    result = ConversationService.update_session_policy(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+        conversation_id=conversation_id,
+        ask_before_saving=payload.ask_before_saving,
+        expected_revision=payload.expected_revision,
+    )
+    db.commit()
+    return result
+
+
+@router.post(
+    "/conversations/sessions/{conversation_id}/end",
+    response_model=ConversationSessionOut,
+    status_code=status.HTTP_200_OK,
+)
+def end_conversation_session(
+    household_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    payload: ConversationSessionEndPayload | None = None,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> ConversationSessionOut:
+    """
+    Idempotently ends a conversation session without deleting saved activities
+    or claiming to roll back committed changes.
+    """
+    actor, _ = auth
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    from app.ai.conversation_service import ConversationService
+
+    result = ConversationService.end_session(
+        db=db,
+        household_id=household_id,
+        actor_id=actor.id,
+        conversation_id=conversation_id,
+        expected_revision=payload.expected_revision if payload else None,
+    )
+    db.commit()
+    return result
+
+
+@router.post(
+    "/conversations/sessions/{conversation_id}/turns",
+    response_model=ConversationTurnResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def submit_finalized_conversation_turn(
+    household_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    payload: ConversationTurnRequestPayload,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+    service: InterpretationService = Depends(get_interpretation_service),
+) -> ConversationTurnResponse:
+    """
+    Executes a single finalized conversational turn within an authorized
+    conversation session (Phase 6A.2).
+    """
+    actor, _ = auth
+    from app.ai.turn_orchestrator import execute_finalized_turn
+
+    result = await execute_finalized_turn(
+        db=db,
+        household_id=household_id,
+        conversation_id=conversation_id,
+        actor=actor,
+        payload=payload,
+        interpretation_service=service,
+    )
+    db.commit()
+    return result
 
 
 # ---------------------------------------------------------------------------

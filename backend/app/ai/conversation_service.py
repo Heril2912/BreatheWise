@@ -38,6 +38,7 @@ from app.ai.models import (
 from app.ai.schemas import (
     ActivityFocusSummary,
     ConversationResetResponse,
+    ConversationSessionOut,
     ConversationStateOut,
     ConversationTurnOut,
     FocusSourceType,
@@ -439,10 +440,184 @@ class ConversationService:
             status=conv.status,
             revision=conv.revision,
             timezone=conv.timezone,
+            ask_before_saving=conv.ask_before_saving,
             active_workflow_id=conv.active_workflow_id,
             current_focus=focus_summary,
             recent_turns=turns_out,
             expires_at=conv.expires_at,
+            ended_at=conv.ended_at,
             created_at=conv.created_at,
             updated_at=conv.updated_at,
         )
+
+    @staticmethod
+    def to_session_out(conv: Conversation) -> ConversationSessionOut:
+        return ConversationSessionOut(
+            conversation_id=conv.id,
+            household_id=conv.household_id,
+            actor_user_id=conv.actor_user_id,
+            status=conv.status,
+            revision=conv.revision,
+            ask_before_saving=conv.ask_before_saving,
+            timezone=conv.timezone,
+            active_workflow_id=conv.active_workflow_id,
+            last_interaction_at=conv.last_interaction_at,
+            expires_at=conv.expires_at,
+            ended_at=conv.ended_at,
+            created_at=conv.created_at,
+            updated_at=conv.updated_at,
+        )
+
+    @classmethod
+    def _get_scoped_conversation_or_404(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor_id: uuid.UUID,
+        conversation_id: uuid.UUID,
+    ) -> Conversation:
+        conv = db.get(Conversation, conversation_id)
+        if not conv or conv.household_id != household_id or conv.actor_user_id != actor_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Conversation session not found or access denied.",
+            )
+        return conv
+
+    @classmethod
+    def start_or_resume_session(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor_id: uuid.UUID,
+        timezone: str = "UTC",
+        resume_existing: bool = True,
+        now: datetime | None = None,
+    ) -> ConversationSessionOut:
+        """
+        Starts a new conversation session or deliberately resumes the active one
+        for (actor_id, household_id).
+        """
+        current_time = ensure_utc(now) or utc_now()
+        if not resume_existing:
+            active_convs = db.execute(
+                select(Conversation).where(
+                    Conversation.household_id == household_id,
+                    Conversation.actor_user_id == actor_id,
+                    Conversation.status == ConversationState.ACTIVE.value,
+                )
+            ).scalars().all()
+            for existing in active_convs:
+                existing.status = ConversationState.ENDED.value
+                existing.ended_at = current_time
+                existing.revision += 1
+                existing.updated_at = current_time
+            if active_convs:
+                db.flush()
+
+        conv = cls.get_or_create_active_conversation(
+            db=db,
+            household_id=household_id,
+            actor_id=actor_id,
+            timezone=timezone,
+            now=current_time,
+        )
+        return cls.to_session_out(conv)
+
+    @classmethod
+    def get_session(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor_id: uuid.UUID,
+        conversation_id: uuid.UUID,
+        now: datetime | None = None,
+    ) -> ConversationSessionOut:
+        """
+        Reads the current lifecycle and confirmation preference for a scoped session.
+        """
+        current_time = ensure_utc(now) or utc_now()
+        conv = cls._get_scoped_conversation_or_404(db, household_id, actor_id, conversation_id)
+        if conv.status == ConversationState.ACTIVE.value:
+            exp = ensure_utc(conv.expires_at)
+            if exp and exp <= current_time:
+                conv.status = ConversationState.EXPIRED.value
+                conv.updated_at = current_time
+                db.flush()
+        return cls.to_session_out(conv)
+
+    @classmethod
+    def update_session_policy(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor_id: uuid.UUID,
+        conversation_id: uuid.UUID,
+        ask_before_saving: bool,
+        expected_revision: int,
+        now: datetime | None = None,
+    ) -> ConversationSessionOut:
+        """
+        Updates ask_before_saving on an active, non-expired conversation session.
+        Does NOT apply or discard any pending proposal.
+        """
+        current_time = ensure_utc(now) or utc_now()
+        conv = cls._get_scoped_conversation_or_404(db, household_id, actor_id, conversation_id)
+
+        if conv.status == ConversationState.ACTIVE.value:
+            exp = ensure_utc(conv.expires_at)
+            if exp and exp <= current_time:
+                conv.status = ConversationState.EXPIRED.value
+                conv.updated_at = current_time
+                db.flush()
+
+        if conv.status != ConversationState.ACTIVE.value:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot update policy on a {conv.status} conversation session.",
+            )
+
+        if conv.revision != expected_revision:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Conversation revision conflict (expected {expected_revision}, current is {conv.revision}).",
+            )
+
+        conv.ask_before_saving = ask_before_saving
+        conv.revision += 1
+        conv.updated_at = current_time
+        db.flush()
+        return cls.to_session_out(conv)
+
+    @classmethod
+    def end_session(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor_id: uuid.UUID,
+        conversation_id: uuid.UUID,
+        expected_revision: int | None = None,
+        now: datetime | None = None,
+    ) -> ConversationSessionOut:
+        """
+        Idempotently ends a conversation session without deleting saved activities
+        or claiming to roll back committed changes.
+        """
+        current_time = ensure_utc(now) or utc_now()
+        conv = cls._get_scoped_conversation_or_404(db, household_id, actor_id, conversation_id)
+
+        if conv.status == ConversationState.ENDED.value:
+            return cls.to_session_out(conv)
+
+        if expected_revision is not None and conv.revision != expected_revision:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Conversation revision conflict (expected {expected_revision}, current is {conv.revision}).",
+            )
+
+        conv.status = ConversationState.ENDED.value
+        conv.ended_at = current_time
+        conv.revision += 1
+        conv.updated_at = current_time
+        db.flush()
+        return cls.to_session_out(conv)

@@ -789,10 +789,12 @@ class ConversationStateOut(BaseModel):
     status: str
     revision: int
     timezone: str
+    ask_before_saving: bool = False
     active_workflow_id: uuid.UUID | None = None
     current_focus: ActivityFocusSummary | None = None
     recent_turns: list[ConversationTurnOut] = []
     expires_at: datetime
+    ended_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -815,6 +817,115 @@ class ConversationFocusSelectPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     activity_id: uuid.UUID
     expected_revision: int = Field(..., ge=1, description="Expected conversation revision")
+
+
+# ---------------------------------------------------------------------------
+# Conversation Session & Saving Policy Contracts (Phase 6A.1)
+# ---------------------------------------------------------------------------
+
+
+class ConversationSessionStartPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    timezone: str = Field(default="UTC", min_length=1, max_length=100)
+    resume_existing: bool = Field(
+        default=True,
+        description="If true, resumes the active session for (actor, household) when present.",
+    )
+
+
+class ConversationSessionPolicyUpdatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ask_before_saving: bool
+    expected_revision: int = Field(
+        ..., ge=1, description="Expected conversation revision to guard concurrency"
+    )
+
+
+class ConversationSessionEndPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional expected conversation revision when ending an active session",
+    )
+
+
+class ConversationSessionOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    conversation_id: uuid.UUID
+    household_id: uuid.UUID
+    actor_user_id: uuid.UUID
+    status: str
+    revision: int
+    ask_before_saving: bool
+    timezone: str
+    active_workflow_id: uuid.UUID | None = None
+    last_interaction_at: datetime
+    expires_at: datetime
+    ended_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PendingConfirmationBinding(BaseModel):
+    """
+    Contract binding a pending proposal awaiting conversational confirmation
+    to its exact identifiers and policy revision (Phase 6A.1).
+    """
+    model_config = ConfigDict(extra="forbid")
+    proposal_id: uuid.UUID
+    workflow_id: uuid.UUID
+    workflow_revision: int
+    policy_revision: int
+    operation: str
+
+
+# ---------------------------------------------------------------------------
+# Finalized Conversational Turn Contracts (Phase 6A.2)
+# ---------------------------------------------------------------------------
+
+
+class ConversationTurnRequestPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(..., min_length=1, max_length=2000)
+    turn_id: str = Field(..., min_length=1, max_length=128)
+    expected_revision: int = Field(..., ge=1)
+    timezone: str | None = Field(default=None, min_length=1, max_length=100)
+
+    @field_validator("text", "turn_id")
+    @classmethod
+    def validate_non_empty(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("Field cannot be empty or whitespace.")
+        return s
+
+
+class ConversationTurnResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    result_kind: Literal[
+        "applied",
+        "awaiting_confirmation",
+        "clarify",
+        "query_result",
+        "no_action",
+        "rejected",
+        "error",
+    ]
+    conversation_id: uuid.UUID
+    turn_id: str
+    revision: int
+    ask_before_saving: bool
+    display_text: str
+    speakable_text: str
+    workflow_id: uuid.UUID | None = None
+    workflow_revision: int | None = None
+    proposal_id: uuid.UUID | None = None
+    clarification_id: uuid.UUID | None = None
+    applied_activity_id: uuid.UUID | None = None
+    apply_result: ProposalApplyResponse | None = None
+    interpretation_result: AssistantInterpretationResponse | None = None
+    error_code: str | None = None
 
 
 # ---------------------------------------------------------------------------
