@@ -27,7 +27,14 @@ interface HouseholdShellProps {
   onNavigate: (route: string) => void
   onHouseholdLeaveSuccess?: () => void
   onOpenPrivacy?: () => void
-  activeNav?: 'overview' | 'members' | 'profiles' | 'privacy'
+  activeNav?:
+    | 'overview'
+    | 'activities'
+    | 'conversation'
+    | 'tools'
+    | 'members'
+    | 'profiles'
+    | 'privacy'
   isFixture?: boolean
   fixtureNoticeText?: string
   children: ReactNode
@@ -179,6 +186,39 @@ export function HouseholdShell({
             onClick={() => handleNavClick()}
           >
             <span>Overview</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-link ${activeNav === 'activities' ? 'active' : ''}`}
+            aria-current={activeNav === 'activities' ? 'page' : undefined}
+            onClick={() => {
+              setMobileDrawerOpen(false)
+              onNavigate('/activities')
+            }}
+          >
+            <span>Activities</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-link ${activeNav === 'conversation' ? 'active' : ''}`}
+            aria-current={activeNav === 'conversation' ? 'page' : undefined}
+            onClick={() => {
+              setMobileDrawerOpen(false)
+              onNavigate('/assistant/conversation')
+            }}
+          >
+            <span>Conversation</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-link ${activeNav === 'tools' ? 'active' : ''}`}
+            aria-current={activeNav === 'tools' ? 'page' : undefined}
+            onClick={() => {
+              setMobileDrawerOpen(false)
+              onNavigate('/assistant/tools')
+            }}
+          >
+            <span>Assistant tools</span>
           </button>
           <button
             type="button"
@@ -442,6 +482,36 @@ export function HouseholdShell({
                 onClick={() => handleNavClick()}
               >
                 Overview
+              </button>
+              <button
+                type="button"
+                className={`nav-link ${activeNav === 'activities' ? 'active' : ''}`}
+                onClick={() => {
+                  setMobileDrawerOpen(false)
+                  onNavigate('/activities')
+                }}
+              >
+                Activities
+              </button>
+              <button
+                type="button"
+                className={`nav-link ${activeNav === 'conversation' ? 'active' : ''}`}
+                onClick={() => {
+                  setMobileDrawerOpen(false)
+                  onNavigate('/assistant/conversation')
+                }}
+              >
+                Conversation
+              </button>
+              <button
+                type="button"
+                className={`nav-link ${activeNav === 'tools' ? 'active' : ''}`}
+                onClick={() => {
+                  setMobileDrawerOpen(false)
+                  onNavigate('/assistant/tools')
+                }}
+              >
+                Assistant tools
               </button>
               <button
                 type="button"

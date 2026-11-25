@@ -66,6 +66,8 @@ def list_activities(
     include_archived: bool = Query(False, description="Include unexpired completed activities in archive view"),
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
+    q: str | None = Query(None, max_length=200),
+    unscheduled_only: bool = Query(False),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
@@ -80,6 +82,8 @@ def list_activities(
         include_archived=include_archived,
         from_date=from_date,
         to_date=to_date,
+        q=q,
+        unscheduled_only=unscheduled_only,
         limit=limit,
         offset=offset,
     )

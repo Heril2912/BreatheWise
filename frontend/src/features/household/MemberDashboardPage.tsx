@@ -10,7 +10,7 @@ import {
   type GuardianInvitationReviewResponse,
 } from '../../api/households'
 import { ApiError } from '../../api/client'
-import { TypedAssistantSection } from '../planner/TypedAssistantSection'
+import { HomePlanningOverview } from '../planner/HomePlanningOverview'
 import './AdminDashboardPage.css'
 
 export interface HouseholdMemberViewModel {
@@ -322,11 +322,10 @@ export function MemberDashboardPage({
         </section>
       ) : null}
 
-      {/* Typed Assistant Testing Interface (Phase 2C.3) */}
-      <TypedAssistantSection
+      <HomePlanningOverview
         householdId={data.household.id}
         householdTimezone={data.household.timezone}
-        householdName={data.household.name}
+        onNavigate={onNavigate}
       />
 
       <div className="dashboard-grid">

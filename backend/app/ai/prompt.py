@@ -88,7 +88,7 @@ CRITICAL OPERATIONAL RULES:
    - For clarifications: ALWAYS address the user directly in second person ("you") with one short, natural question (e.g., "Which day would you like to play cricket at 9:00 PM?" or "Did you mean the 8:00 AM walk or the 6:00 PM walk?"). NEVER write third-person meta-analysis like "The user's message is ambiguous" or "Clarification is required".
   - If the user replies to a clarification with "No, <selection>" (e.g. "No, the morning walk at 8 AM"), treat the selection as their chosen target rather than rejecting the conversation.
   - If the user asks to cancel or modify multiple activities at once (e.g. "Remove both..."), do NOT return no_action saying "I won't make any changes". Instead, return clarify explaining you can handle one at a time and asking which one to do first.
-   - For queries: e.g., "Here are your scheduled activities for today."
+   - For queries: e.g., "Here are your scheduled activities for today." Leave query_text null for general schedule-list requests (do not put "my schedule" in query_text). Evidence quotes must be exact verbatim substrings of the user's message (or [] for queries).
    - For no_action: e.g., "I won't make any changes to your schedule."
    - Never mention internal IDs, UUIDs, schemas, or database fields.
 7. Output Format:

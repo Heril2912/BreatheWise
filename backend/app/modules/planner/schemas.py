@@ -324,6 +324,8 @@ class ActivityListQuery(BaseModel):
     )
     from_date: date | None = None
     to_date: date | None = None
+    q: str | None = Field(default=None, max_length=200)
+    unscheduled_only: bool = False
     limit: int = Field(default=50, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
 

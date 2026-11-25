@@ -1,5 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { ConversationPage } from '../features/planner/voice/ConversationPage'
+import { ActivitiesPage } from '../features/planner/ActivitiesPage'
+import { TypedAssistantSection } from '../features/planner/TypedAssistantSection'
+import { HouseholdShell } from '../features/household/HouseholdShell'
 import '../styles/main.css'
 import { getMe, type UserProfile, ApiError } from '../api/auth'
 import {
@@ -293,6 +296,54 @@ export function App() {
   const activeHousehold = myHouseholds.find((h) => h.id === activeHouseholdId)
 
   // Live /dashboard and /household/* resolver
+  if (currentPath === '/activities' || currentPath === '/assistant/tools') {
+    if (!activeHousehold || myHouseholds.length === 0) {
+      return <OnboardingChoicePage onNavigate={handleNavigate} />
+    }
+    const availableContexts = myHouseholds.map((h) => ({
+      id: h.id,
+      name: h.name,
+      timezone: h.timezone,
+    }))
+    const shellUser = {
+      id: currentUser?.id || '',
+      displayName: currentUser?.displayName || '',
+      role: (activeHousehold.role === 'administrator' ? 'administrator' : 'member') as
+        | 'administrator'
+        | 'member',
+    }
+    return (
+      <HouseholdShell
+        household={{
+          id: activeHousehold.id,
+          name: activeHousehold.name,
+          timezone: activeHousehold.timezone,
+        }}
+        availableHouseholds={availableContexts}
+        onSelectHousehold={handleSelectHousehold}
+        currentUser={shellUser}
+        members={householdMembers}
+        onNavigate={handleNavigate}
+        activeNav={currentPath === '/activities' ? 'activities' : 'tools'}
+      >
+        {currentPath === '/activities' ? (
+          <ActivitiesPage
+            householdId={activeHousehold.id}
+            householdName={activeHousehold.name}
+            householdTimezone={activeHousehold.timezone}
+            onOpenConversation={() => handleNavigate('/assistant/conversation')}
+          />
+        ) : (
+          <TypedAssistantSection
+            householdId={activeHousehold.id}
+            householdTimezone={activeHousehold.timezone}
+            householdName={activeHousehold.name}
+          />
+        )}
+      </HouseholdShell>
+    )
+  }
+
   if (currentPath === '/assistant/conversation') {
     if (!activeHousehold || myHouseholds.length === 0) {
       return <OnboardingChoicePage onNavigate={handleNavigate} />

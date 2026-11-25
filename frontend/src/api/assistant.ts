@@ -815,3 +815,119 @@ export async function submitFinalizedConversationTurn(
     }
   )
 }
+
+export interface ActivityListFilterParams {
+  q?: string
+  status?: ActivityStatus
+  unscheduled_only?: boolean
+  from_date?: string
+  to_date?: string
+  include_archived?: boolean
+  limit?: number
+  offset?: number
+}
+
+export async function fetchActivitiesList(
+  householdId: string,
+  params: ActivityListFilterParams = {},
+  signal?: AbortSignal
+): Promise<ListActivitiesResponse> {
+  const qs = new URLSearchParams()
+  if (params.q && params.q.trim()) qs.set('q', params.q.trim())
+  if (params.status) qs.set('status', params.status)
+  if (params.unscheduled_only) qs.set('unscheduled_only', 'true')
+  if (params.from_date) qs.set('from_date', params.from_date)
+  if (params.to_date) qs.set('to_date', params.to_date)
+  if (params.include_archived) qs.set('include_archived', 'true')
+  if (params.limit !== undefined) qs.set('limit', String(params.limit))
+  if (params.offset !== undefined) qs.set('offset', String(params.offset))
+
+  const queryStr = qs.toString()
+  const path = `/api/v1/households/${encodeURIComponent(householdId)}/activities${queryStr ? `?${queryStr}` : ''}`
+  return apiClient<ListActivitiesResponse>(path, { method: 'GET', signal })
+}
+
+export async function fetchActivityDetail(
+  householdId: string,
+  activityId: string,
+  signal?: AbortSignal
+): Promise<SavedActivity> {
+  return apiClient<SavedActivity>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/activities/${encodeURIComponent(activityId)}`,
+    { method: 'GET', signal }
+  )
+}
+
+export interface ManualCreateActivityPayload {
+  title: string
+  description?: string | null
+  location?: string | null
+  subject_type?: SubjectType
+  scheduled_date?: string | null
+  scheduled_start?: string | null
+}
+
+export interface ManualUpdateActivityPayload {
+  expected_version: number
+  title?: string | null
+  description?: string | null
+  location?: string | null
+  status?: ActivityStatus
+  scheduled_date?: string | null
+  scheduled_start?: string | null
+  clear_fields?: string[]
+}
+
+export async function createActivity(
+  householdId: string,
+  payload: ManualCreateActivityPayload,
+  idempotencyKey?: string,
+  signal?: AbortSignal
+): Promise<SavedActivity> {
+  const headers: Record<string, string> = {}
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = idempotencyKey
+  }
+  return apiClient<SavedActivity>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/activities`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal,
+    }
+  )
+}
+
+export async function updateActivity(
+  householdId: string,
+  activityId: string,
+  payload: ManualUpdateActivityPayload,
+  signal?: AbortSignal
+): Promise<SavedActivity> {
+  return apiClient<SavedActivity>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/activities/${encodeURIComponent(activityId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+      signal,
+    }
+  )
+}
+
+export async function cancelActivity(
+  householdId: string,
+  activityId: string,
+  expectedVersion: number,
+  signal?: AbortSignal
+): Promise<SavedActivity> {
+  return updateActivity(
+    householdId,
+    activityId,
+    {
+      expected_version: expectedVersion,
+      status: 'cancelled',
+    },
+    signal
+  )
+}

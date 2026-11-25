@@ -358,6 +358,8 @@ class SpeechFormatter:
                 text = f"Saved. {title} has been reopened."
             elif "update" in op_name:
                 text = f"Saved. {title} has been updated."
+            elif "cancel" in op_name:
+                text = f"Cancelled {title}."
             else:
                 text = f"Proposal applied and saved for {title}."
 

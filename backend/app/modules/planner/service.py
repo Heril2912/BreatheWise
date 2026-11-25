@@ -362,6 +362,15 @@ class ActivityService:
         elif not query.include_archived:
             stmt = stmt.where(Activity.status != ActivityStatus.COMPLETED.value)
 
+        if query.q and query.q.strip():
+            stmt = stmt.where(Activity.title.ilike(f"%{query.q.strip()}%"))
+
+        if query.unscheduled_only:
+            stmt = stmt.where(
+                Activity.scheduled_date.is_(None),
+                Activity.scheduled_start.is_(None),
+            )
+
         if query.subject_type is not None:
             stmt = stmt.where(Activity.subject_type == query.subject_type.value)
             if query.subject_id is not None:
