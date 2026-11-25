@@ -12,14 +12,20 @@ import {
   startOrResumeConversationSession,
   submitFinalizedConversationTurn,
   updateConversationSessionPolicy,
+  type AssistantInterpretationResponse,
   type ConversationSessionOut,
   type ConversationTurnResponse,
   type ConversationTurnResultKind,
+  type ProposalApplyResponse,
 } from '../../../api/assistant'
 import {
   useContinuousCapture,
   type FinalizedTranscriptEvent,
 } from './useContinuousCapture'
+import {
+  useSpeechPlayer,
+  type SpeechPlaybackState,
+} from './useSpeechPlayer'
 
 export type CoordinatorState =
   | 'idle'
@@ -38,9 +44,12 @@ export interface ConversationMessageItem {
   id: string
   role: 'user' | 'assistant'
   text: string
+  provenance?: 'voice' | 'typed'
   resultKind?: ConversationTurnResultKind
   proposalId?: string | null
   appliedActivityId?: string | null
+  applyResult?: ProposalApplyResponse | null
+  interpretationResult?: AssistantInterpretationResponse | null
   timestamp: string
 }
 
@@ -71,6 +80,12 @@ export interface UseConversationCoordinatorOptions {
   onResponseReady?: (event: ConversationResponseEvent) => void
 }
 
+export interface ActiveSpeechCaption {
+  responseId: string
+  text: string
+  status: 'generating' | 'speaking' | 'stopped' | 'completed'
+}
+
 export interface UseConversationCoordinatorReturn {
   state: CoordinatorState
   session: ConversationSessionOut | null
@@ -79,6 +94,10 @@ export interface UseConversationCoordinatorReturn {
   error: string | null
   pendingRecovery: PendingTurnRecovery | null
   lastResponseEvent: ConversationResponseEvent | null
+  speechState: SpeechPlaybackState
+  isSpeakerMuted: boolean
+  speechError: string | null
+  activeCaption: ActiveSpeechCaption | null
   startConversation: () => Promise<void>
   endConversation: () => Promise<void>
   pauseMicrophone: () => void
@@ -86,10 +105,20 @@ export interface UseConversationCoordinatorReturn {
   setAskBeforeSaving: (askBeforeSaving: boolean) => Promise<void>
   retryPendingTurn: () => Promise<void>
   reconcileSession: () => Promise<void>
+  submitTypedTurn: (text: string) => Promise<boolean>
+  toggleSpeakerMute: () => void
+  stopSpeaking: () => void
+  retrySpeechPlayback: () => Promise<void>
   acquireSuspension: (owner: string) => void
   releaseSuspension: (owner: string) => void
   clearError: () => void
 }
+
+const STOP_TALKING_RE =
+  /^(stop talking|stop speaking|be quiet|quiet|shut up)\.?$/i
+const END_CONVERSATION_RE =
+  /^(end the conversation|end conversation|stop listening|goodbye|bye)\.?$/i
+const BARE_STOP_RE = /^stop\.?$/i
 
 export function useConversationCoordinator({
   householdId,
@@ -110,7 +139,13 @@ export function useConversationCoordinator({
   const inFlightTurnRef = useRef(false)
   const abortCtrlRef = useRef<AbortController | null>(null)
   const suspensionOwnersRef = useRef<Set<string>>(new Set())
+  const deliveredResponseIdsRef = useRef<Set<string>>(new Set())
   const mountedRef = useRef(true)
+
+  const speechPlayer = useSpeechPlayer({
+    householdId,
+    isRecording: false,
+  })
 
   const updateSession = useCallback((next: ConversationSessionOut | null) => {
     sessionRef.current = next
@@ -164,6 +199,8 @@ export function useConversationCoordinator({
             resultKind: resp.result_kind,
             proposalId: resp.proposal_id,
             appliedActivityId: resp.applied_activity_id,
+            applyResult: resp.apply_result,
+            interpretationResult: resp.interpretation_result,
             timestamp: new Date().toISOString(),
           },
         ])
@@ -188,7 +225,26 @@ export function useConversationCoordinator({
         setLastResponseEvent(responseEvent)
         onResponseReady?.(responseEvent)
 
-        if (suspensionOwnersRef.current.size === 0) {
+        // Automatically synthesize & speak if not muted and not already delivered
+        if (
+          !speechPlayer.isMuted &&
+          responseEvent.speakableText.trim() &&
+          !deliveredResponseIdsRef.current.has(responseEvent.responseId)
+        ) {
+          deliveredResponseIdsRef.current.add(responseEvent.responseId)
+          // Acquire speech suspension BEFORE releasing processing so mic never restarts in between
+          suspensionOwnersRef.current.add('speech')
+          setCoordState('paused')
+          void speechPlayer.play(
+            {
+              text: responseEvent.speakableText,
+              voice: 'af_heart',
+              speed: 1,
+              response_kind: responseEvent.resultKind,
+            },
+            responseEvent.responseId
+          )
+        } else if (suspensionOwnersRef.current.size === 0) {
           setCoordState('listening')
         } else {
           setCoordState('paused')
@@ -220,9 +276,32 @@ export function useConversationCoordinator({
       if (!activeSession || event.sessionId !== activeSession.conversation_id) {
         return
       }
-      if (inFlightTurnRef.current || suspensionOwnersRef.current.size > 0) {
+      if (inFlightTurnRef.current) {
         return
       }
+      // If suspended for speech, allow barge-in finalized transcript; otherwise ignore
+      if (
+        suspensionOwnersRef.current.size > 0 &&
+        !(
+          suspensionOwnersRef.current.size === 1 &&
+          suspensionOwnersRef.current.has('speech')
+        )
+      ) {
+        return
+      }
+
+      const trimmed = event.text.trim()
+      if (STOP_TALKING_RE.test(trimmed) || BARE_STOP_RE.test(trimmed)) {
+        speechPlayer.stop()
+        suspensionOwnersRef.current.delete('speech')
+        setCoordState('listening')
+        return
+      }
+      if (END_CONVERSATION_RE.test(trimmed)) {
+        void endConversation()
+        return
+      }
+
       const gen = generationRef.current
       setMessages((prev) => [
         ...prev,
@@ -230,17 +309,29 @@ export function useConversationCoordinator({
           id: `user-${event.utteranceId}`,
           role: 'user',
           text: event.text,
+          provenance: 'voice',
           timestamp: event.capturedAt,
         },
       ])
       void executeTurn(event.utteranceId, event.text, activeSession.revision, gen)
     },
-    [executeTurn]
+    [executeTurn, speechPlayer]
   )
+
+  const handleBargeInDetected = useCallback(() => {
+    speechPlayer.stop()
+    suspensionOwnersRef.current.delete('speech')
+    setCoordState('capturing')
+  }, [speechPlayer])
 
   const capture = useContinuousCapture({
     householdId,
     sessionId: session?.conversation_id ?? 'inactive',
+    allowBargeInWhileSuspended:
+      speechPlayer.state === 'playing' &&
+      suspensionOwnersRef.current.has('speech') &&
+      !suspensionOwnersRef.current.has('manual'),
+    onBargeInDetected: handleBargeInDetected,
     onFinalizedTranscript: handleFinalizedTranscript,
   })
 
@@ -305,6 +396,8 @@ export function useConversationCoordinator({
     const activeSession = sessionRef.current
     updateSession(null)
     setCoordState('ended')
+    speechPlayer.stop()
+    deliveredResponseIdsRef.current.clear()
 
     if (activeSession) {
       try {
@@ -437,6 +530,116 @@ export function useConversationCoordinator({
     [capture]
   )
 
+  // Release 'speech' suspension when playback finishes, stops, mutes, or errors
+  const prevSpeechStateRef = useRef<SpeechPlaybackState>('idle')
+  useEffect(() => {
+    const prev = prevSpeechStateRef.current
+    prevSpeechStateRef.current = speechPlayer.state
+    if (
+      (prev === 'generating' || prev === 'playing') &&
+      (speechPlayer.state === 'stopped' ||
+        speechPlayer.state === 'idle' ||
+        speechPlayer.state === 'muted' ||
+        speechPlayer.state === 'error')
+    ) {
+      releaseSuspension('speech')
+    }
+  }, [speechPlayer.state, releaseSuspension])
+
+  const toggleSpeakerMute = useCallback(() => {
+    speechPlayer.toggleMute()
+    if (!speechPlayer.isMuted) {
+      // Becoming muted: release speech suspension if held
+      releaseSuspension('speech')
+    }
+  }, [speechPlayer, releaseSuspension])
+
+  const stopSpeaking = useCallback(() => {
+    speechPlayer.stop()
+    releaseSuspension('speech')
+  }, [speechPlayer, releaseSuspension])
+
+  const retrySpeechPlayback = useCallback(async () => {
+    if (!lastResponseEvent || !lastResponseEvent.speakableText.trim()) return
+    suspensionOwnersRef.current.add('speech')
+    setCoordState('paused')
+    await speechPlayer.play(
+      {
+        text: lastResponseEvent.speakableText,
+        voice: 'af_heart',
+        speed: 1,
+        response_kind: lastResponseEvent.resultKind,
+      },
+      lastResponseEvent.responseId
+    )
+  }, [lastResponseEvent, speechPlayer])
+
+  const submitTypedTurn = useCallback(
+    async (rawText: string): Promise<boolean> => {
+      const text = rawText.trim()
+      if (!text || inFlightTurnRef.current) return false
+
+      let activeSession = sessionRef.current
+      if (!activeSession) {
+        generationRef.current += 1
+        const gen = generationRef.current
+        setCoordState('starting')
+        setError(null)
+        try {
+          activeSession = await startOrResumeConversationSession(householdId, {
+            resume_existing: true,
+          })
+          if (generationRef.current !== gen || !mountedRef.current) return false
+          updateSession(activeSession)
+        } catch (err) {
+          if (mountedRef.current) {
+            setError(
+              err instanceof Error ? err.message : 'Failed to start conversation.'
+            )
+            setCoordState('error')
+          }
+          return false
+        }
+      }
+
+      const turnId =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `typed-${Date.now()}`
+      const gen = generationRef.current
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `user-${turnId}`,
+          role: 'user',
+          text,
+          provenance: 'typed',
+          timestamp: new Date().toISOString(),
+        },
+      ])
+      await executeTurn(turnId, text, activeSession.revision, gen)
+      return !pendingRecovery
+    },
+    [executeTurn, householdId, pendingRecovery, updateSession]
+  )
+
+  const activeCaption: ActiveSpeechCaption | null =
+    lastResponseEvent &&
+    (speechPlayer.state === 'generating' ||
+      speechPlayer.state === 'playing' ||
+      speechPlayer.state === 'stopped')
+      ? {
+          responseId: lastResponseEvent.responseId,
+          text: lastResponseEvent.speakableText,
+          status:
+            speechPlayer.state === 'generating'
+              ? 'generating'
+              : speechPlayer.state === 'playing'
+                ? 'speaking'
+                : 'stopped',
+        }
+      : null
+
   const effectiveState: CoordinatorState =
     coordState === 'listening' &&
     (capture.state === 'capturing' || capture.state === 'transcribing')
@@ -451,6 +654,10 @@ export function useConversationCoordinator({
     error: error || capture.error,
     pendingRecovery,
     lastResponseEvent,
+    speechState: speechPlayer.state,
+    isSpeakerMuted: speechPlayer.isMuted,
+    speechError: speechPlayer.error,
+    activeCaption,
     startConversation,
     endConversation,
     pauseMicrophone,
@@ -458,11 +665,16 @@ export function useConversationCoordinator({
     setAskBeforeSaving,
     retryPendingTurn,
     reconcileSession,
+    submitTypedTurn,
+    toggleSpeakerMute,
+    stopSpeaking,
+    retrySpeechPlayback,
     acquireSuspension,
     releaseSuspension,
     clearError: () => {
       setError(null)
       capture.clearError()
+      speechPlayer.clearError()
     },
   }
 }

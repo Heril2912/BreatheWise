@@ -17,6 +17,10 @@ export function ContinuousCaptureSection({
     audioLevel,
     error,
     pendingRecovery,
+    speechState,
+    isSpeakerMuted,
+    speechError,
+    activeCaption,
     startConversation,
     endConversation,
     pauseMicrophone,
@@ -24,6 +28,9 @@ export function ContinuousCaptureSection({
     setAskBeforeSaving,
     retryPendingTurn,
     reconcileSession,
+    toggleSpeakerMute,
+    stopSpeaking,
+    retrySpeechPlayback,
     clearError,
   } = useConversationCoordinator({
     householdId,
@@ -45,16 +52,34 @@ export function ContinuousCaptureSection({
       aria-label="Continuous Conversation Diagnostic"
     >
       <div className="continuous-capture-header">
-        <strong>Continuous Conversation (Phase 6B.2)</strong>
-        <span className="badge" data-testid="coordinator-state">
-          State: {state}
-        </span>
+        <strong>Continuous Conversation (Phase 6C)</strong>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <a
+            href="/assistant/conversation"
+            className="btn btn-secondary"
+            onClick={(e) => {
+              e.preventDefault()
+              window.history.pushState({}, '', '/assistant/conversation')
+              window.dispatchEvent(new PopStateEvent('popstate'))
+            }}
+          >
+            Open Conversation
+          </a>
+          <span className="badge" data-testid="coordinator-state">
+            State:{' '}
+            {speechState === 'generating'
+              ? 'generating_speech'
+              : speechState === 'playing'
+                ? 'speaking (interruption available)'
+                : state}
+          </span>
+        </div>
       </div>
 
       <p className="continuous-capture-notice">
         Conversation test: clear task instructions save automatically unless Ask
-        before saving changes is enabled. Spoken replies will be added in Phase
-        6C.
+        before saving changes is enabled. Assistant replies are spoken
+        automatically when speaker output is enabled.
       </p>
 
       <div className="continuous-capture-controls">
@@ -86,13 +111,31 @@ export function ContinuousCaptureSection({
           </button>
         )}
 
-        {state === 'paused' && (
+        {state === 'paused' && speechState !== 'playing' && speechState !== 'generating' && (
           <button
             type="button"
             className="btn btn-secondary"
             onClick={resumeMicrophone}
           >
             Resume microphone
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={toggleSpeakerMute}
+        >
+          {isSpeakerMuted ? 'Unmute speaker' : 'Mute speaker'}
+        </button>
+
+        {(speechState === 'generating' || speechState === 'playing') && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={stopSpeaking}
+          >
+            Stop response
           </button>
         )}
 
@@ -115,6 +158,25 @@ export function ContinuousCaptureSection({
           style={{ width: `${Math.round(audioLevel * 100)}%` }}
         />
       </div>
+
+      {activeCaption && (
+        <div className="continuous-capture-notice" aria-live="off">
+          <strong>Caption ({activeCaption.status}):</strong> {activeCaption.text}
+        </div>
+      )}
+
+      {speechError && (
+        <div className="continuous-capture-error" role="alert">
+          <span>Speech delivery: {speechError}</span>{' '}
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => void retrySpeechPlayback()}
+          >
+            Play response
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="continuous-capture-error" role="alert">

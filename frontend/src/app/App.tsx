@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { ConversationPage } from '../features/planner/voice/ConversationPage'
 import '../styles/main.css'
 import { getMe, type UserProfile, ApiError } from '../api/auth'
 import {
@@ -292,6 +293,19 @@ export function App() {
   const activeHousehold = myHouseholds.find((h) => h.id === activeHouseholdId)
 
   // Live /dashboard and /household/* resolver
+  if (currentPath === '/assistant/conversation') {
+    if (!activeHousehold || myHouseholds.length === 0) {
+      return <OnboardingChoicePage onNavigate={handleNavigate} />
+    }
+    return (
+      <ConversationPage
+        householdId={activeHousehold.id}
+        householdName={activeHousehold.name}
+        onBack={() => handleNavigate('/dashboard')}
+      />
+    )
+  }
+
   if (
     currentPath === '/dashboard' ||
     currentPath === '/household/admin' ||

@@ -47,6 +47,8 @@ export interface UseContinuousCaptureOptions {
   sessionId: string
   endpointingConfig?: EndpointingConfig
   maxBytes?: number
+  allowBargeInWhileSuspended?: boolean
+  onBargeInDetected?: () => void
   onFinalizedTranscript?: (event: FinalizedTranscriptEvent) => void
 }
 
@@ -63,12 +65,16 @@ export interface UseContinuousCaptureReturn {
 }
 
 const DEFAULT_MAX_BYTES = 9 * 1024 * 1024 // 9 MB client ceiling
+const BARGE_IN_RMS_THRESHOLD = 0.045
+const BARGE_IN_SUSTAINED_FRAMES = 4
 
 export function useContinuousCapture({
   householdId,
   sessionId,
   endpointingConfig = DEFAULT_ENDPOINTING_CONFIG,
   maxBytes = DEFAULT_MAX_BYTES,
+  allowBargeInWhileSuspended = false,
+  onBargeInDetected,
   onFinalizedTranscript,
 }: UseContinuousCaptureOptions): UseContinuousCaptureReturn {
   const [state, setState] = useState<ContinuousCaptureState>('idle')
@@ -87,6 +93,7 @@ export function useContinuousCapture({
   const chunksRef = useRef<Blob[]>([])
   const bytesRef = useRef(0)
   const endpointStateRef = useRef<EndpointingState>(createInitialEndpointingState())
+  const bargeInFramesRef = useRef(0)
   const abortCtrlRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
 
@@ -161,6 +168,28 @@ export function useContinuousCapture({
       cleanupAll('ended')
     }
   }, [householdId, sessionId, cleanupAll])
+
+  // Suspend capture conservatively when tab becomes hidden
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden' &&
+        (stateRef.current === 'listening' || stateRef.current === 'capturing')
+      ) {
+        stopActiveRecorder(true)
+        endpointStateRef.current = createInitialEndpointingState()
+        setAudioLevel(0)
+        setCaptureState('suspended')
+      }
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange)
+      return () => {
+        document.removeEventListener('visibilitychange', handleVisibilityChange)
+      }
+    }
+  }, [setCaptureState, stopActiveRecorder])
 
   const submitUtterance = useCallback(
     async (blob: Blob, format: SupportedAudioFormat, gen: number) => {
@@ -292,7 +321,32 @@ export function useContinuousCapture({
             stopActiveRecorder(true)
             setCaptureState('listening')
           }
+        } else if (curState === 'suspended' && allowBargeInWhileSuspended) {
+          analyser.getFloatTimeDomainData(data)
+          let sumSq = 0
+          for (let i = 0; i < data.length; i++) {
+            sumSq += data[i] * data[i]
+          }
+          const rms = Math.sqrt(sumSq / data.length)
+          if (rms >= BARGE_IN_RMS_THRESHOLD) {
+            bargeInFramesRef.current += 1
+            if (bargeInFramesRef.current >= BARGE_IN_SUSTAINED_FRAMES) {
+              bargeInFramesRef.current = 0
+              onBargeInDetected?.()
+              endpointStateRef.current = {
+                isCapturing: true,
+                speechStartMs: performance.now(),
+                lastSpeechMs: performance.now(),
+                finalizedForCurrentUtterance: false,
+                noiseFloorRms: 0.005,
+              }
+              beginUtteranceRecording(gen)
+            }
+          } else {
+            bargeInFramesRef.current = 0
+          }
         } else {
+          bargeInFramesRef.current = 0
           setAudioLevel(0)
         }
         rafRef.current = requestAnimationFrame(tick)
@@ -314,7 +368,14 @@ export function useContinuousCapture({
     setError(null)
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video: false,
+      })
       if (generationRef.current !== gen || !mountedRef.current) {
         stream.getTracks().forEach((t) => t.stop())
         return

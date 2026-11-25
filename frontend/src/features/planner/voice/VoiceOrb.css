@@ -1,0 +1,109 @@
+.voice-orb-shell {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto;
+  transition: transform 220ms ease;
+}
+
+.voice-orb-halo {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background-color: #ece8e0;
+  border: 1px solid #ded9ce;
+  transform: scale(0.92);
+  opacity: 0.7;
+  transition: transform 200ms ease, opacity 200ms ease;
+}
+
+.voice-orb-core {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background-color: #1c1e1d;
+  border: 1px solid #323634;
+  box-shadow: 0 6px 18px rgba(28, 30, 29, 0.12);
+  transform: scale(1);
+  transition: transform 200ms ease, opacity 200ms ease;
+}
+
+.voice-orb-shell--listening .voice-orb-halo {
+  animation: orb-breathe 3.2s ease-in-out infinite;
+}
+
+.voice-orb-shell--capturing .voice-orb-core {
+  transform: scale(1.06);
+}
+
+.voice-orb-shell--capturing .voice-orb-halo {
+  animation: orb-pulse 1.4s ease-in-out infinite;
+}
+
+.voice-orb-shell--processing .voice-orb-core {
+  animation: orb-think 1.8s ease-in-out infinite;
+}
+
+.voice-orb-shell--speaking .voice-orb-core {
+  animation: orb-speak 1.2s ease-in-out infinite;
+}
+
+.voice-orb-shell--speaking .voice-orb-halo {
+  animation: orb-pulse 1.2s ease-in-out infinite;
+}
+
+.voice-orb-shell--paused .voice-orb-core,
+.voice-orb-shell--ended .voice-orb-core {
+  opacity: 0.48;
+}
+
+.voice-orb-shell--error .voice-orb-core {
+  opacity: 0.65;
+  border-color: #991b1b;
+}
+
+@keyframes orb-breathe {
+  0%, 100% {
+    transform: scale(0.94);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 0.85;
+  }
+}
+
+@keyframes orb-pulse {
+  0%, 100% {
+    transform: scale(0.96);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.9;
+  }
+}
+
+@keyframes orb-think {
+  0%, 100% {
+    transform: scale(0.97);
+    opacity: 0.82;
+  }
+  50% {
+    transform: scale(1.03);
+    opacity: 1;
+  }
+}
+
+@keyframes orb-speak {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
