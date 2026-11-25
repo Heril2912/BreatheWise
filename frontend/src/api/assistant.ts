@@ -683,3 +683,135 @@ export async function synthesizeSpeech(
   }
   return blob
 }
+
+// ---------------------------------------------------------------------------
+// Conversation Session & Finalized Turn API (Phases 6A.1 & 6A.2)
+// ---------------------------------------------------------------------------
+
+export interface ConversationSessionOut {
+  conversation_id: string
+  household_id: string
+  actor_user_id: string
+  status: string
+  revision: number
+  ask_before_saving: boolean
+  timezone: string
+  active_workflow_id?: string | null
+  last_interaction_at: string
+  expires_at: string
+  ended_at?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type ConversationTurnResultKind =
+  | 'applied'
+  | 'awaiting_confirmation'
+  | 'clarify'
+  | 'query_result'
+  | 'no_action'
+  | 'rejected'
+  | 'error'
+
+export interface ConversationTurnRequest {
+  text: string
+  turn_id: string
+  expected_revision: number
+  timezone?: string | null
+}
+
+export interface ConversationTurnResponse {
+  result_kind: ConversationTurnResultKind
+  conversation_id: string
+  turn_id: string
+  revision: number
+  ask_before_saving: boolean
+  display_text: string
+  speakable_text: string
+  workflow_id?: string | null
+  workflow_revision?: number | null
+  proposal_id?: string | null
+  clarification_id?: string | null
+  applied_activity_id?: string | null
+  apply_result?: ProposalApplyResponse | null
+  interpretation_result?: AssistantInterpretationResponse | null
+  error_code?: string | null
+}
+
+export async function startOrResumeConversationSession(
+  householdId: string,
+  payload: { timezone?: string; resume_existing?: boolean } = {},
+  signal?: AbortSignal
+): Promise<ConversationSessionOut> {
+  return apiClient<ConversationSessionOut>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/assistant/conversations/sessions`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    }
+  )
+}
+
+export async function getConversationSession(
+  householdId: string,
+  conversationId: string,
+  signal?: AbortSignal
+): Promise<ConversationSessionOut> {
+  return apiClient<ConversationSessionOut>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/assistant/conversations/sessions/${encodeURIComponent(conversationId)}`,
+    {
+      method: 'GET',
+      signal,
+    }
+  )
+}
+
+export async function updateConversationSessionPolicy(
+  householdId: string,
+  conversationId: string,
+  payload: { ask_before_saving: boolean; expected_revision: number },
+  signal?: AbortSignal
+): Promise<ConversationSessionOut> {
+  return apiClient<ConversationSessionOut>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/assistant/conversations/sessions/${encodeURIComponent(conversationId)}/policy`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+      signal,
+    }
+  )
+}
+
+export async function endConversationSession(
+  householdId: string,
+  conversationId: string,
+  payload?: { expected_revision?: number },
+  signal?: AbortSignal
+): Promise<ConversationSessionOut> {
+  return apiClient<ConversationSessionOut>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/assistant/conversations/sessions/${encodeURIComponent(conversationId)}/end`,
+    {
+      method: 'POST',
+      body: payload ? JSON.stringify(payload) : undefined,
+      signal,
+    }
+  )
+}
+
+export async function submitFinalizedConversationTurn(
+  householdId: string,
+  conversationId: string,
+  payload: ConversationTurnRequest,
+  signal?: AbortSignal
+): Promise<ConversationTurnResponse> {
+  return apiClient<ConversationTurnResponse>(
+    `/api/v1/households/${encodeURIComponent(householdId)}/assistant/conversations/sessions/${encodeURIComponent(conversationId)}/turns`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 30000,
+      signal,
+    }
+  )
+}

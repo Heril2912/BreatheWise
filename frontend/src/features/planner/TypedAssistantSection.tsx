@@ -25,6 +25,7 @@ import {
 } from '../../api/assistant'
 import { ApiError } from '../../api/client'
 import { VoiceRecordingSection } from './voice/VoiceRecordingSection'
+import { ContinuousCaptureSection } from './voice/ContinuousCaptureSection'
 import { useSpeechPlayer } from './voice/useSpeechPlayer'
 import { SpeechPlaybackControls } from './voice/SpeechPlaybackControls'
 import './TypedAssistantSection.css'
@@ -762,6 +763,12 @@ export function TypedAssistantSection({
               }
             : null
         }
+      />
+
+      {/* Continuous Conversation Diagnostic (Phase 6B.2) */}
+      <ContinuousCaptureSection
+        householdId={householdId}
+        onActivityApplied={refreshActivities}
       />
 
       {/* Prompt Form */}
