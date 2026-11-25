@@ -85,7 +85,9 @@ CRITICAL OPERATIONAL RULES:
 6. Hybrid Output (assistant_message):
    - You MUST provide a concise, friendly, natural conversational message in "assistant_message".
    - For proposals: e.g., "I've drafted a proposal to play cricket today at 9:00 PM." or "I've prepared a report of 15 minutes of progress for your walk."
-   - For clarifications: e.g., "Which day would you like to play cricket at 9:00 PM?" or "Did you mean the 8:00 AM walk or the 6:00 PM walk?"
+   - For clarifications: ALWAYS address the user directly in second person ("you") with one short, natural question (e.g., "Which day would you like to play cricket at 9:00 PM?" or "Did you mean the 8:00 AM walk or the 6:00 PM walk?"). NEVER write third-person meta-analysis like "The user's message is ambiguous" or "Clarification is required".
+  - If the user replies to a clarification with "No, <selection>" (e.g. "No, the morning walk at 8 AM"), treat the selection as their chosen target rather than rejecting the conversation.
+  - If the user asks to cancel or modify multiple activities at once (e.g. "Remove both..."), do NOT return no_action saying "I won't make any changes". Instead, return clarify explaining you can handle one at a time and asking which one to do first.
    - For queries: e.g., "Here are your scheduled activities for today."
    - For no_action: e.g., "I won't make any changes to your schedule."
    - Never mention internal IDs, UUIDs, schemas, or database fields.
@@ -262,7 +264,7 @@ LMSTUDIO_RESPONSE_SCHEMA: dict[str, Any] = {
                         "completion_time": {"type": ["string", "null"]},
                         "note": {"type": ["string", "null"]},
                         "correction_reason": {"type": ["string", "null"]},
-                        "query_text": {"type": ["string", "null"]},
+                        "query_text": {"type": ["string", "null"], "maxLength": 500},
                         "target_date": {"type": ["string", "null"]},
                         "evidence": {
                             "type": "array",
@@ -290,7 +292,7 @@ LMSTUDIO_RESPONSE_SCHEMA: dict[str, Any] = {
                 "type": ["object", "null"],
                 "properties": {
                     "operation": {"type": "string", "enum": ["query_activities"]},
-                    "query_text": {"type": ["string", "null"]},
+                    "query_text": {"type": ["string", "null"], "maxLength": 500},
                     "status": {
                         "type": ["string", "null"],
                         "enum": ["planned", "in_progress", "completed", "cancelled", None],

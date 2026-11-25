@@ -342,3 +342,143 @@ def test_query_clarify_no_action_and_ended_session_conflict(
         assert re.status_code == 409
     finally:
         app.dependency_overrides.pop(get_interpretation_service, None)
+
+
+def test_clarification_uses_direct_question_and_reply_routes_without_500(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    headers, hh_id, conv_id, rev = _register_and_start_session(
+        client, "clarify_route@example.com"
+    )
+    import app.ai.router as ai_router
+    from app.ai.models import (
+        AssistantClarification,
+        AssistantClarificationState,
+        AssistantWorkflow,
+        AssistantWorkflowState,
+        Conversation,
+    )
+
+    async def fake_clarify(**kwargs):
+        db = kwargs["db"]
+        actor, _ = kwargs["auth"]
+        now = datetime.now(UTC)
+        wf = AssistantWorkflow(
+            household_id=uuid.UUID(hh_id),
+            actor_user_id=actor.id,
+            status=AssistantWorkflowState.PENDING_CLARIFICATION.value,
+            revision=1,
+            initial_text="More days",
+            timezone="UTC",
+            reference_timestamp=now,
+            expires_at=now + timedelta(minutes=10),
+        )
+        db.add(wf)
+        db.flush()
+        clar = AssistantClarification(
+            workflow_id=wf.id,
+            turn_number=1,
+            question="Which day would you like to move it to?",
+            status=AssistantClarificationState.PENDING.value,
+            expires_at=now + timedelta(minutes=10),
+        )
+        db.add(clar)
+        conv = db.get(Conversation, uuid.UUID(conv_id))
+        conv.active_workflow_id = wf.id
+        db.flush()
+        return AssistantClarifyResponse(
+            workflow_id=wf.id,
+            workflow_revision=1,
+            clarification_id=clar.id,
+            question="Which day would you like to move it to?",
+            assistant_message="The user's message 'more days' is ambiguous and clarification is required.",
+            unresolved_fields=["scheduled_date"],
+        )
+
+    async def fake_reply_to_clarification(
+        *,
+        household_id,
+        payload,
+        auth,
+        _,
+        db,
+        service,
+    ):
+        assert payload.workflow_id is not None
+        assert payload.clarification_id is not None
+        return AssistantNoActionResponse(
+            reason="Discarded pending clarification.",
+            assistant_message="Okay, I won't make any changes.",
+        )
+
+    monkeypatch.setattr(ai_router, "interpret_user_request", fake_clarify)
+    monkeypatch.setattr(ai_router, "reply_to_clarification", fake_reply_to_clarification)
+    app.dependency_overrides[get_interpretation_service] = lambda: AsyncMock()
+
+    try:
+        r1 = client.post(
+            f"/api/v1/households/{hh_id}/assistant/conversations/sessions/{conv_id}/turns",
+            json={"text": "More days", "turn_id": "tc1", "expected_revision": rev},
+            headers=headers,
+        )
+        assert r1.status_code == 200
+        d1 = r1.json()
+        assert d1["result_kind"] == "clarify"
+        # Must use direct question, not third-person meta-analysis
+        assert d1["display_text"] == "Which day would you like to move it to?"
+        assert "The user's message" not in d1["display_text"]
+
+        # Follow-up during PENDING_CLARIFICATION must not 500
+        r2 = client.post(
+            f"/api/v1/households/{hh_id}/assistant/conversations/sessions/{conv_id}/turns",
+            json={"text": "have to remove that", "turn_id": "tc2", "expected_revision": rev},
+            headers=headers,
+        )
+        assert r2.status_code == 200
+        assert r2.json()["result_kind"] == "no_action"
+    finally:
+        app.dependency_overrides.pop(get_interpretation_service, None)
+
+
+def test_validation_error_is_sanitized_and_keeps_session_active(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    headers, hh_id, conv_id, rev = _register_and_start_session(
+        client, "sanitize_err@example.com"
+    )
+    import app.ai.router as ai_router
+    from app.ai.schemas import AssistantErrorResponse
+
+    async def fake_invalid_output(**kwargs):
+        return AssistantErrorResponse(
+            error_code="PROVIDER_SCHEMA_ERROR",
+            message=(
+                "1 validation error for RawQueryDecision\n"
+                "query_operation.query_text\n"
+                "  String should have at most 500 characters [type=string_too_long]"
+            ),
+        )
+
+    monkeypatch.setattr(ai_router, "interpret_user_request", fake_invalid_output)
+    app.dependency_overrides[get_interpretation_service] = lambda: AsyncMock()
+
+    try:
+        r = client.post(
+            f"/api/v1/households/{hh_id}/assistant/conversations/sessions/{conv_id}/turns",
+            json={"text": "What do I have?", "turn_id": "te1", "expected_revision": rev},
+            headers=headers,
+        )
+        assert r.status_code == 200
+        d = r.json()
+        assert d["result_kind"] == "error"
+        assert "RawQueryDecision" not in d["display_text"]
+        assert "string_too_long" not in d["speakable_text"]
+
+        # Session must remain active
+        s = client.get(
+            f"/api/v1/households/{hh_id}/assistant/conversations/sessions/{conv_id}"
+        )
+        assert s.status_code == 200
+        assert s.json()["status"] == "active"
+    finally:
+        app.dependency_overrides.pop(get_interpretation_service, None)

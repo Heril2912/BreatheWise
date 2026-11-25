@@ -116,10 +116,57 @@ function getStatusCopy(
   }
 }
 
+function getAppliedLabel(operation?: string): string {
+  switch (operation) {
+    case 'update_activity':
+      return 'Updated'
+    case 'cancel_activity':
+      return 'Cancelled'
+    case 'complete_activity':
+      return 'Completed'
+    case 'reopen_activity':
+      return 'Reopened'
+    case 'report_progress':
+    case 'correct_progress':
+      return 'Recorded'
+    default:
+      return 'Saved'
+  }
+}
+
 function renderTaskSummary(m: ConversationMessageItem) {
   if (m.role !== 'assistant' || !m.resultKind) return null
 
   if (m.resultKind === 'applied' && m.applyResult) {
+    const op =
+      m.interpretationResult?.result_kind === 'proposal_preview'
+        ? m.interpretationResult.operation
+        : null
+    const proposed =
+      op && 'proposed_changes' in op
+        ? (op.proposed_changes as Record<string, unknown>)
+        : null
+    const before =
+      op && 'before_state' in op
+        ? (op.before_state as Record<string, unknown>)
+        : null
+    const opTitle =
+      (op && 'title' in op && typeof op.title === 'string' ? op.title : null) ??
+      (op && 'activity_title' in op && typeof op.activity_title === 'string'
+        ? op.activity_title
+        : null) ??
+      (proposed && typeof proposed.title === 'string' ? proposed.title : null) ??
+      (before && typeof before.title === 'string' ? before.title : null)
+    const opDate =
+      (op && 'scheduled_date' in op && op.scheduled_date
+        ? String(op.scheduled_date)
+        : null) ??
+      (proposed && typeof proposed.scheduled_date === 'string'
+        ? proposed.scheduled_date
+        : null) ??
+      (before && typeof before.scheduled_date === 'string'
+        ? before.scheduled_date
+        : null)
     return (
       <div className="conv-summary conv-summary--saved">
         <span className="conv-summary-label">
@@ -134,9 +181,22 @@ function renderTaskSummary(m: ConversationMessageItem) {
           >
             <polyline points="3.5 8.5 6.5 11.5 12.5 4.5" />
           </svg>
-          Saved
+          {getAppliedLabel(op?.operation)}
         </span>
-        <div>{m.applyResult.message}</div>
+        {(opTitle || opDate) && (
+          <div>
+            {opTitle}
+            {opDate ? ` · ${opDate}` : ''}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  if (m.resultKind === 'clarify') {
+    return (
+      <div className="conv-summary">
+        <span className="conv-summary-label">Awaiting your reply</span>
       </div>
     )
   }
@@ -189,6 +249,10 @@ export function ConversationPage({
     state,
     session,
     messages,
+    audioLevel,
+    audioPitch,
+    captureState,
+    captureDiagnostics,
     error,
     pendingRecovery,
     speechState,
@@ -310,7 +374,7 @@ export function ConversationPage({
       <main
         className={`conv-stage ${messages.length > 0 ? 'conv-stage--active' : ''}`}
       >
-        <VoiceOrb variant={orbVariant} />
+        <VoiceOrb variant={orbVariant} level={audioLevel} pitch={audioPitch} />
 
         <div className="conv-status-block">
           <h1 className="conv-status-primary">{primary}</h1>
@@ -534,6 +598,32 @@ export function ConversationPage({
                 : 'Available once conversation starts.'}
             </span>
           </div>
+
+          <details className="conv-diag">
+            <summary>Audio diagnostics</summary>
+            <div className="conv-diag-grid">
+              <span>Capture: {captureState}</span>
+              <span>Track: {captureDiagnostics.trackState}</span>
+              <span>AudioContext: {captureDiagnostics.audioContextState}</span>
+              <span>
+                Level: {captureDiagnostics.inputLevel} /{' '}
+                {captureDiagnostics.threshold}
+              </span>
+              <span>
+                Speech: {captureDiagnostics.speechDetected ? 'yes' : 'no'}
+              </span>
+              <span>Silence: {captureDiagnostics.trailingSilenceMs}ms</span>
+              <span>
+                Finalized: {captureDiagnostics.finalizationReason ?? 'none'}
+              </span>
+              <span>
+                Blob:{' '}
+                {captureDiagnostics.lastBlobSize !== null
+                  ? `${captureDiagnostics.lastBlobSize}B (${captureDiagnostics.lastBlobMime})`
+                  : 'none'}
+              </span>
+            </div>
+          </details>
         </div>
       </footer>
     </div>

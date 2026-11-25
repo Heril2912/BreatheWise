@@ -20,6 +20,8 @@ import {
 } from '../../../api/assistant'
 import {
   useContinuousCapture,
+  type CaptureDiagnostics,
+  type ContinuousCaptureState,
   type FinalizedTranscriptEvent,
 } from './useContinuousCapture'
 import {
@@ -91,6 +93,9 @@ export interface UseConversationCoordinatorReturn {
   session: ConversationSessionOut | null
   messages: ConversationMessageItem[]
   audioLevel: number
+  audioPitch: number
+  captureState: ContinuousCaptureState
+  captureDiagnostics: CaptureDiagnostics
   error: string | null
   pendingRecovery: PendingTurnRecovery | null
   lastResponseEvent: ConversationResponseEvent | null
@@ -349,6 +354,9 @@ export function useConversationCoordinator({
     }
   }, [coordState, capture])
 
+  const endListeningRef = useRef(capture.endListening)
+  endListeningRef.current = capture.endListening
+
   // Cleanup on household change or unmount
   useEffect(() => {
     mountedRef.current = true
@@ -356,9 +364,9 @@ export function useConversationCoordinator({
       mountedRef.current = false
       generationRef.current += 1
       abortCtrlRef.current?.abort()
-      capture.endListening()
+      endListeningRef.current()
     }
-  }, [householdId, capture.endListening])
+  }, [householdId])
 
   const startConversation = useCallback(async () => {
     generationRef.current += 1
@@ -375,8 +383,12 @@ export function useConversationCoordinator({
       if (generationRef.current !== gen || !mountedRef.current) return
       updateSession(sess)
 
-      await capture.startListening()
+      const micStarted = await capture.startListening()
       if (generationRef.current !== gen || !mountedRef.current) return
+      if (!micStarted) {
+        setCoordState('error')
+        return
+      }
       setCoordState('listening')
     } catch (err) {
       if (generationRef.current !== gen || !mountedRef.current) return
@@ -641,16 +653,23 @@ export function useConversationCoordinator({
       : null
 
   const effectiveState: CoordinatorState =
-    coordState === 'listening' &&
-    (capture.state === 'capturing' || capture.state === 'transcribing')
-      ? capture.state
-      : coordState
+    coordState === 'listening' && capture.state === 'error'
+      ? 'error'
+      : coordState === 'listening' && capture.state === 'suspended'
+        ? 'paused'
+        : coordState === 'listening' &&
+            (capture.state === 'capturing' || capture.state === 'transcribing')
+          ? capture.state
+          : coordState
 
   return {
     state: effectiveState,
     session,
     messages,
     audioLevel: capture.audioLevel,
+    audioPitch: capture.audioPitch,
+    captureState: capture.state,
+    captureDiagnostics: capture.diagnostics,
     error: error || capture.error,
     pendingRecovery,
     lastResponseEvent,

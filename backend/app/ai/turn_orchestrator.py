@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from app.core.config import settings
 
 from app.ai.action_policy import (
     ConversationActionDecision,
@@ -25,6 +27,8 @@ from app.ai.action_policy import (
 )
 from app.ai.conversation_service import ConversationService
 from app.ai.models import (
+    AssistantClarification,
+    AssistantClarificationState,
     AssistantProposal,
     AssistantProposalState,
     AssistantWorkflow,
@@ -61,6 +65,65 @@ _REJECT_RE = re.compile(
     r"^(no|nope|nah|discard|discard that|no,?\s+discard that|cancel|cancel that|never mind|nevermind|don't save|do not save)\.?$",
     re.IGNORECASE,
 )
+
+_META_EXPLANATION_RE = re.compile(
+    r"(^\s*the user['’]?s\b|\bclarification is required\b|\bis ambiguous\b)",
+    re.IGNORECASE,
+)
+
+_UNRESOLVED_FIELD_QUESTIONS: dict[str, str] = {
+    "target_activity_id": "Which activity did you mean?",
+    "scheduled_date": "Which day would you like that for?",
+    "scheduled_start": "What time would you like that for?",
+    "time_of_day": "Did you mean morning or evening?",
+    "title": "What should I call this activity?",
+    "operation": "Would you like to add, update, or cancel an activity?",
+}
+
+
+def _select_direct_clarification_question(outcome: AssistantClarifyResponse) -> str:
+    """
+    Returns a direct, user-facing clarification question, preferring `outcome.question`
+    over `outcome.assistant_message` and falling back to a concise deterministic
+    missing-field question if the model emitted third-person meta-analysis.
+    """
+    candidate = (outcome.question or "").strip()
+    if candidate and not _META_EXPLANATION_RE.search(candidate) and len(candidate) <= 220:
+        return candidate
+
+    for field in outcome.unresolved_fields:
+        if field in _UNRESOLVED_FIELD_QUESTIONS:
+            return _UNRESOLVED_FIELD_QUESTIONS[field]
+
+    return "Could you clarify which activity or schedule you'd like?"
+
+
+def _extract_title_and_op(
+    outcome: AssistantProposeResponse | None,
+    prop: AssistantProposal | None = None,
+) -> tuple[str | None, str | None]:
+    if outcome is not None:
+        op_val = outcome.operation.operation.value
+        title = getattr(outcome.operation, "title", None) or getattr(
+            outcome.operation, "activity_title", None
+        )
+        if not title:
+            proposed = getattr(outcome.operation, "proposed_changes", None)
+            before = getattr(outcome.operation, "before_state", None)
+            if isinstance(proposed, dict) and proposed.get("title"):
+                title = str(proposed["title"])
+            elif isinstance(before, dict) and before.get("title"):
+                title = str(before["title"])
+        return title, op_val
+    if prop is not None:
+        changes = prop.proposed_changes or {}
+        before = prop.before_state or {}
+        title = (
+            (changes.get("title") if isinstance(changes, dict) else None)
+            or (before.get("title") if isinstance(before, dict) else None)
+        )
+        return title, prop.operation
+    return None, None
 
 
 def _find_idempotent_turn(
@@ -132,7 +195,9 @@ def _record_turn_pair(
     )
     db.add(user_turn)
     db.add(assistant_turn)
-    conv.last_interaction_at = utc_now()
+    now = utc_now()
+    conv.last_interaction_at = now
+    conv.expires_at = now + timedelta(seconds=settings.ASSISTANT_CONVERSATION_EXPIRY_SECONDS)
     db.flush()
 
 
@@ -212,14 +277,17 @@ async def execute_finalized_turn(
                 actor=actor,
                 expected_revision=active_wf.revision,
             )
-            speech = SpeechFormatter.format_apply_outcome(apply_res)
+            title, op_name = _extract_title_and_op(None, pending_prop)
+            speech = SpeechFormatter.format_apply_outcome(
+                apply_res, activity_title=title, operation=op_name
+            )
             resp = ConversationTurnResponse(
                 result_kind="applied",
                 conversation_id=conv.id,
                 turn_id=payload.turn_id,
                 revision=conv.revision,
                 ask_before_saving=conv.ask_before_saving,
-                display_text=apply_res.message or speech.text,
+                display_text=speech.text,
                 speakable_text=speech.text,
                 workflow_id=active_wf.id,
                 workflow_revision=active_wf.revision,
@@ -258,11 +326,27 @@ async def execute_finalized_turn(
     # 3b. Route to clarification reply or new interpretation (no DB lock held across inference)
     from app.ai.router import interpret_user_request, reply_to_clarification
 
+    pending_clar: AssistantClarification | None = None
     if active_wf and active_wf.status == AssistantWorkflowState.PENDING_CLARIFICATION.value:
+        pending_clar = (
+            db.execute(
+                select(AssistantClarification)
+                .where(
+                    AssistantClarification.workflow_id == active_wf.id,
+                    AssistantClarification.status == AssistantClarificationState.PENDING.value,
+                )
+                .order_by(AssistantClarification.turn_number.desc())
+            )
+            .scalars()
+            .first()
+        )
+
+    if active_wf and pending_clar:
         outcome: AssistantInterpretationResponse = await reply_to_clarification(
             household_id=household_id,
-            workflow_id=active_wf.id,
             payload=ClarificationReplyPayload(
+                workflow_id=active_wf.id,
+                clarification_id=pending_clar.id,
                 reply_text=payload.text,
                 expected_revision=active_wf.revision,
             ),
@@ -305,14 +389,17 @@ async def execute_finalized_turn(
             actor=actor,
             expected_revision=outcome.workflow_revision,
         )
-        speech = SpeechFormatter.format_apply_outcome(apply_res)
+        title, op_name = _extract_title_and_op(outcome)
+        speech = SpeechFormatter.format_apply_outcome(
+            apply_res, activity_title=title, operation=op_name
+        )
         resp = ConversationTurnResponse(
             result_kind="applied",
             conversation_id=conv.id,
             turn_id=payload.turn_id,
             revision=conv.revision,
             ask_before_saving=conv.ask_before_saving,
-            display_text=apply_res.message or speech.text,
+            display_text=speech.text,
             speakable_text=speech.text,
             workflow_id=outcome.workflow_id,
             workflow_revision=outcome.workflow_revision,
@@ -352,12 +439,8 @@ async def execute_finalized_turn(
     if policy.decision == ConversationActionDecision.ASK_FOR_CLARIFICATION and isinstance(
         outcome, AssistantClarifyResponse
     ):
-        display = outcome.assistant_message or outcome.question
-        speakable = (
-            outcome.speech.text
-            if outcome.speech
-            else truncate_safely(sanitize_speech_text(display))
-        )
+        display = _select_direct_clarification_question(outcome)
+        speakable = truncate_safely(sanitize_speech_text(display))
         resp = ConversationTurnResponse(
             result_kind="clarify",
             conversation_id=conv.id,
@@ -418,7 +501,7 @@ async def execute_finalized_turn(
         _record_turn_pair(db, conv, payload.turn_id, payload.text, resp, None)
         return resp
 
-    err_msg = (
+    raw_err_msg = (
         outcome.message
         if isinstance(outcome, AssistantErrorResponse)
         else policy.reason
@@ -428,6 +511,15 @@ async def execute_finalized_turn(
         if isinstance(outcome, AssistantErrorResponse)
         else "policy_rejected_or_conflict"
     )
+    if (
+        "validation error" in raw_err_msg.lower()
+        or "pydantic" in raw_err_msg.lower()
+        or "string_too_long" in raw_err_msg.lower()
+    ):
+        err_msg = "I couldn't process that request cleanly. Could you rephrase it?"
+    else:
+        err_msg = raw_err_msg
+
     resp = ConversationTurnResponse(
         result_kind="error",
         conversation_id=conv.id,

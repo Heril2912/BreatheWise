@@ -332,6 +332,26 @@
   font-size: 0.8125rem;
 }
 
+.conv-diag {
+  font-size: 0.78rem;
+  color: var(--conv-text-muted);
+  text-align: center;
+}
+
+.conv-diag summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.conv-diag-grid {
+  margin-top: 0.4rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 480px) {
   .conv-stage {
     padding: 1.25rem 1rem 1rem;
