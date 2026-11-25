@@ -298,6 +298,7 @@ LMSTUDIO_RESPONSE_SCHEMA: dict[str, Any] = {
                         "enum": ["planned", "in_progress", "completed", "cancelled", None],
                     },
                     "target_date": {"type": ["string", "null"]},
+                    "unscheduled_only": {"type": "boolean"},
                     "evidence": {
                         "type": "array",
                         "items": {

@@ -218,17 +218,25 @@ function renderTaskSummary(m: ConversationMessageItem) {
     m.interpretationResult?.result_kind === 'query_result'
   ) {
     const matches = m.interpretationResult.matching_activities
+    const total = m.interpretationResult.total_matches
+    const isTruncated = m.interpretationResult.is_truncated
     return (
       <div className="conv-summary">
         <span className="conv-summary-label">
-          {matches.length} {matches.length === 1 ? 'activity' : 'activities'}
+          {total} {total === 1 ? 'activity' : 'activities'}
+          {isTruncated ? ` (showing ${matches.length})` : ''}
         </span>
         {matches.length > 0 && (
           <ul className="conv-summary-list">
             {matches.slice(0, 5).map((a) => (
               <li key={a.id}>
-                {a.title}
-                {a.scheduled_date ? ` (${a.scheduled_date})` : ''}
+                <strong>{a.title}</strong>
+                {a.scheduled_start
+                  ? ` · ${new Date(a.scheduled_start).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
+                  : a.scheduled_date
+                    ? ` · ${a.scheduled_date}`
+                    : ' · Not scheduled'}
+                {a.status !== 'planned' ? ` (${a.status.replace('_', ' ')})` : ''}
               </li>
             ))}
           </ul>

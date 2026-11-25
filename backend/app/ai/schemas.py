@@ -208,6 +208,7 @@ class RawProposedQueryActivities(BaseModel):
     query_text: str | None = Field(default=None, max_length=500)
     status: ActivityStatusEnum | None = None
     target_date: date | None = None
+    unscheduled_only: bool = False
     evidence: list[InterpretationEvidence] = Field(default_factory=list, max_length=10)
 
 

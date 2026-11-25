@@ -468,6 +468,9 @@ class ProposalValidationService:
             status=query_op.status,
             from_date=from_d,
             to_date=to_d,
+            q=query_op.query_text,
+            unscheduled_only=query_op.unscheduled_only,
+            include_archived=(query_op.status == ActivityStatusEnum.COMPLETED),
             limit=20,
             offset=0,
         )
