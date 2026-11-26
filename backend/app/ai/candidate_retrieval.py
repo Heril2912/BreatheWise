@@ -143,6 +143,7 @@ class CandidateRetrievalService:
             candidate_summaries.append(
                 CandidateActivitySummary(
                     id=act.id,
+                    version=act.version,
                     title=act.title,
                     status=ActivityStatusEnum(act.status),
                     scheduled_date=act.scheduled_date,
@@ -157,3 +158,33 @@ class CandidateRetrievalService:
             is_capped=is_capped,
             total_matching=total_matching,
         )
+
+    @staticmethod
+    def find_possible_duplicates(
+        candidates: list[CandidateActivitySummary],
+        *,
+        title: str,
+        scheduled_date: date | None = None,
+        scheduled_start: datetime | None = None,
+        subject_type: SubjectTypeEnum = SubjectTypeEnum.ADULT,
+    ) -> list[CandidateActivitySummary]:
+        """
+        Identify plausible existing active duplicates among permitted candidates
+        without merging or mutating records. Completed/cancelled records and
+        different subjects are excluded.
+        """
+        norm_title = " ".join(title.lower().split())
+        target_day = scheduled_start.date() if scheduled_start else scheduled_date
+        matches: list[CandidateActivitySummary] = []
+        for cand in candidates:
+            if cand.status in (ActivityStatusEnum.COMPLETED, ActivityStatusEnum.CANCELLED):
+                continue
+            if cand.subject_type != subject_type:
+                continue
+            if " ".join(cand.title.lower().split()) != norm_title:
+                continue
+            cand_day = cand.scheduled_start.date() if cand.scheduled_start else cand.scheduled_date
+            if target_day is not None and cand_day is not None and cand_day != target_day:
+                continue
+            matches.append(cand)
+        return matches

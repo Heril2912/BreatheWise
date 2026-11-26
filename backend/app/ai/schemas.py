@@ -355,11 +355,25 @@ RawInterpretationPayload = Annotated[
 class CandidateActivitySummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: uuid.UUID
+    version: int | None = None
     title: str = Field(..., max_length=200)
     status: ActivityStatusEnum
+    schedule_type: ScheduleTypeEnum | None = None
     scheduled_date: date | None = None
     scheduled_start: datetime | None = None
+    scheduled_end: datetime | None = None
+    duration_minutes: int | None = None
+    location: str | None = Field(default=None, max_length=200)
     subject_type: SubjectTypeEnum = SubjectTypeEnum.ADULT
+
+
+class RetrievalScopeSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    subject_scope: str = Field(default="authorized_household", max_length=100)
+    date_window: str | None = Field(default=None, max_length=100)
+    result_limit: int = Field(default=10, ge=1, le=50)
+    total_matched: int = Field(default=0, ge=0)
+    truncated: bool = False
 
 
 class ConversationTurnSummary(BaseModel):
@@ -404,6 +418,7 @@ class InterpretationContextEnvelope(BaseModel):
 
     # Phase 3B.2 Conversation Focus & Context Extension
     current_focus: ActivityFocusSummary | None = None
+    retrieval_scope: RetrievalScopeSummary | None = None
 
     @field_validator("user_text")
     @classmethod
