@@ -1,5 +1,5 @@
 """
-Media validation and conversion utilities for local Whisper audio pipeline (Phase 4A.2).
+Media validation and conversion utilities for local speech-to-text audio pipeline.
 
 Enforces:
 - Byte reading limits with stream chunking (cannot consume unbounded memory or disk).
@@ -62,7 +62,7 @@ def get_base_temp_dir() -> Path:
     Resolves the dedicated ignored temporary directory beneath project root or configured dir.
     Guarantees the directory exists.
     """
-    configured = Path(settings.WHISPER_TEMP_DIR)
+    configured = Path(settings.STT_TEMP_DIR)
     if not configured.is_absolute():
         # Resolve relative to project root (assuming backend is in <root>/backend)
         # settings.BACKEND_DIR is <root>/backend, so parent is <root>
@@ -105,7 +105,7 @@ def cleanup_stale_temp_dirs(max_age_minutes: int | None = None) -> int:
     if not base_dir.exists():
         return 0
 
-    threshold_mins = max_age_minutes or settings.WHISPER_CLEANUP_STALE_MINUTES
+    threshold_mins = max_age_minutes or settings.STT_CLEANUP_STALE_MINUTES
     now = time.time()
     cutoff = now - (threshold_mins * 60)
     cleaned_count = 0
@@ -380,9 +380,9 @@ async def convert_to_wav16k(
     if wav_duration <= 0.0:
         raise AudioCorruptError("Audio duration must be greater than 0 seconds.")
 
-    if wav_duration > settings.WHISPER_MAX_AUDIO_DURATION_SECONDS:
+    if wav_duration > settings.STT_MAX_AUDIO_DURATION_SECONDS:
         raise AudioDurationExceededError(
-            f"Audio duration of {wav_duration:.1f}s exceeds maximum allowed duration of {settings.WHISPER_MAX_AUDIO_DURATION_SECONDS:.1f}s."
+            f"Audio duration of {wav_duration:.1f}s exceeds maximum allowed duration of {settings.STT_MAX_AUDIO_DURATION_SECONDS:.1f}s."
         )
 
     return wav_duration

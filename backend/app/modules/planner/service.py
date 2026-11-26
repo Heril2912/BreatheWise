@@ -1,7 +1,7 @@
 import hashlib
 import json
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -401,16 +401,32 @@ class ActivityService:
                 else:
                     stmt = stmt.where(Activity.subject_child_id == query.subject_id)
 
-        if query.from_date is not None:
-            stmt = stmt.where(
-                (Activity.scheduled_date >= query.from_date)
-                | (func.date(Activity.scheduled_start) >= query.from_date)
-            )
-        if query.to_date is not None:
-            stmt = stmt.where(
-                (Activity.scheduled_date <= query.to_date)
-                | (func.date(Activity.scheduled_start) <= query.to_date)
-            )
+        if query.from_date is not None or query.to_date is not None:
+            from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+            from app.modules.households.models import Household
+
+            tz_name = db.execute(
+                select(Household.timezone).where(Household.id == household_id)
+            ).scalar_one_or_none()
+            try:
+                household_tz = ZoneInfo(tz_name or "UTC")
+            except ZoneInfoNotFoundError:
+                household_tz = UTC
+
+            if query.from_date is not None:
+                from_utc = datetime.combine(query.from_date, time.min, tzinfo=household_tz).astimezone(UTC)
+                stmt = stmt.where(
+                    (Activity.scheduled_date >= query.from_date)
+                    | (Activity.scheduled_start >= from_utc)
+                )
+            if query.to_date is not None:
+                to_utc_exclusive = datetime.combine(
+                    query.to_date + timedelta(days=1), time.min, tzinfo=household_tz
+                ).astimezone(UTC)
+                stmt = stmt.where(
+                    (Activity.scheduled_date <= query.to_date)
+                    | (Activity.scheduled_start < to_utc_exclusive)
+                )
 
         stmt = stmt.order_by(
             Activity.scheduled_date.asc().nulls_last(),

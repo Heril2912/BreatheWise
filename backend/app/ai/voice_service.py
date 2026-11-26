@@ -1,5 +1,5 @@
 """
-Voice speech transcription service coordinating audio conversion and Whisper inference (Phase 4A.2).
+Voice speech transcription service coordinating audio conversion and Moonshine inference.
 
 Orchestrates:
 1. Generation of unique request identifier.
@@ -7,7 +7,7 @@ Orchestrates:
 3. Streaming upload validation (byte limits).
 4. Media inspection and format validation (ffprobe).
 5. Audio normalization to 16 kHz mono WAV (ffmpeg).
-6. Forwarding to local Whisper adapter.
+6. Forwarding to local Moonshine adapter.
 7. Guarantees complete cleanup of temporary directory in finally block.
 """
 
@@ -27,8 +27,8 @@ from app.ai.audio import (
     probe_audio,
     stream_and_save_upload,
 )
+from app.ai.moonshine_adapter import MoonshineAdapter
 from app.ai.schemas import TranscriptResult
-from app.ai.whisper_adapter import WhisperAdapter
 from app.core.config import Settings, settings
 
 logger = logging.getLogger(__name__)
@@ -38,11 +38,11 @@ class VoiceTranscriptionService:
     def __init__(
         self,
         config: Settings | None = None,
-        whisper_adapter: WhisperAdapter | None = None,
+        moonshine_adapter: MoonshineAdapter | None = None,
         http_client: httpx.AsyncClient | None = None,
     ):
         self.config = config or settings
-        self.adapter = whisper_adapter or WhisperAdapter(
+        self.adapter = moonshine_adapter or MoonshineAdapter(
             config=self.config, http_client=http_client
         )
 
@@ -68,26 +68,26 @@ class VoiceTranscriptionService:
             await stream_and_save_upload(
                 file_obj=file_obj,
                 dest_path=raw_upload_path,
-                max_bytes=self.config.WHISPER_MAX_UPLOAD_BYTES,
+                max_bytes=self.config.STT_MAX_UPLOAD_BYTES,
             )
 
             # 2. Inspect media with ffprobe
             metadata = await probe_audio(
                 file_path=raw_upload_path,
                 declared_content_type=declared_content_type,
-                timeout_seconds=self.config.WHISPER_CONVERSION_TIMEOUT_SECONDS,
+                timeout_seconds=self.config.STT_CONVERSION_TIMEOUT_SECONDS,
             )
 
             # 3. Normalize to 16kHz mono WAV via ffmpeg and obtain exact audio duration
             wav_duration = await convert_to_wav16k(
                 input_path=raw_upload_path,
                 output_path=normalized_wav_path,
-                timeout_seconds=self.config.WHISPER_CONVERSION_TIMEOUT_SECONDS,
+                timeout_seconds=self.config.STT_CONVERSION_TIMEOUT_SECONDS,
             )
 
             effective_duration = wav_duration if wav_duration > 0.0 else metadata.duration_seconds
 
-            # 4. Invoke local Whisper adapter
+            # 4. Invoke local Moonshine adapter
             result = await self.adapter.transcribe_file(
                 audio_wav_path=normalized_wav_path,
                 duration_seconds=effective_duration,

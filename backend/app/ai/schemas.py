@@ -962,7 +962,7 @@ class TranscriptResult(BaseModel):
     audio_duration_seconds: float = Field(..., ge=0.0, description="Measured input audio duration in seconds")
     segments: list[AudioSegmentDiagnostic] | None = Field(
         default=None,
-        description="Optional segment timings and diagnostics when provided by Whisper",
+        description="Optional segment timings and diagnostics when provided by the speech provider",
     )
 
 

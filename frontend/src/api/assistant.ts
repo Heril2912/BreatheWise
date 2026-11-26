@@ -623,7 +623,7 @@ export interface TranscriptResult {
   segments?: AudioSegmentDiagnostic[] | null
 }
 
-export const TRANSCRIPTION_TIMEOUT_MS = 25000 // 25s timeout for audio conversion + Whisper
+export const TRANSCRIPTION_TIMEOUT_MS = 25000 // 25s timeout for audio conversion + STT
 
 export async function transcribeAudio(
   householdId: string,

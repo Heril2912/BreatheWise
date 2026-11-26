@@ -74,6 +74,7 @@ class LMStudioAdapter:
         messages: list[dict[str, str]],
         *,
         client: httpx.AsyncClient | None = None,
+        candidate_ids: list[str] | None = None,
     ) -> ProviderGenerationResult:
         """
         Executes a bounded, authenticated structured chat completion against LM Studio.
@@ -94,6 +95,13 @@ class LMStudioAdapter:
             "Content-Type": "application/json",
         }
 
+        import copy
+
+        response_schema = copy.deepcopy(LMSTUDIO_RESPONSE_SCHEMA)
+        if candidate_ids:
+            cand_enum: list[str | None] = list(candidate_ids) + [None]
+            response_schema["schema"]["properties"]["operations"]["items"]["properties"]["target_activity_id"]["enum"] = cand_enum
+
         payload: dict[str, Any] = {
             "model": self.config.LMSTUDIO_MODEL,
             "messages": messages,
@@ -101,7 +109,7 @@ class LMStudioAdapter:
             "max_tokens": self.config.LMSTUDIO_MAX_OUTPUT_TOKENS,
             "response_format": {
                 "type": "json_schema",
-                "json_schema": LMSTUDIO_RESPONSE_SCHEMA,
+                "json_schema": response_schema,
             },
         }
 

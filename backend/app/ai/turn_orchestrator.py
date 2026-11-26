@@ -245,7 +245,17 @@ async def execute_finalized_turn(
             ),
         )
 
-    tz_name = payload.timezone or conv.timezone or "UTC"
+    tz_name = payload.timezone
+    if not tz_name:
+        if conv.timezone and conv.timezone != "UTC":
+            tz_name = conv.timezone
+        else:
+            from app.modules.households.models import Household
+
+            hh_tz = db.execute(
+                select(Household.timezone).where(Household.id == household_id)
+            ).scalar_one_or_none()
+            tz_name = hh_tz or conv.timezone or "UTC"
 
     # 3. Check active workflow for confirmation/rejection or clarification routing
     active_wf: AssistantWorkflow | None = None
@@ -390,6 +400,12 @@ async def execute_finalized_turn(
             expected_revision=outcome.workflow_revision,
         )
         title, op_name = _extract_title_and_op(outcome)
+        if (
+            op_name == "update_activity"
+            and getattr(getattr(outcome, "operation", None), "proposed_changes", None)
+            and outcome.operation.proposed_changes.get("status") == "cancelled"
+        ):
+            op_name = "cancel"
         speech = SpeechFormatter.format_apply_outcome(
             apply_res, activity_title=title, operation=op_name
         )
@@ -514,6 +530,8 @@ async def execute_finalized_turn(
     if (
         "validation error" in raw_err_msg.lower()
         or "pydantic" in raw_err_msg.lower()
+        or "model output violated" in raw_err_msg.lower()
+        or "schema contract" in raw_err_msg.lower()
         or "string_too_long" in raw_err_msg.lower()
     ):
         err_msg = "I couldn't process that request cleanly. Could you rephrase it?"

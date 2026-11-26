@@ -78,7 +78,7 @@ class SchemaValidationError(AIInterpretationError):
 
 
 # ---------------------------------------------------------------------------
-# Voice & Speech-to-Text (Whisper) Exceptions (Phase 4A.2)
+# Voice & Speech-to-Text Exceptions (Phase 4A.2)
 # ---------------------------------------------------------------------------
 
 
@@ -127,14 +127,14 @@ class AudioConversionTimeoutError(SpeechToTextError):
 
 
 class SpeechProviderUnavailableError(SpeechToTextError):
-    """Raised when local Whisper server cannot be reached."""
+    """Raised when local speech transcription service cannot be reached or is not configured."""
 
     def __init__(self, message: str = "Local speech transcription service is unavailable."):
         super().__init__(message, code="SPEECH_PROVIDER_UNAVAILABLE")
 
 
 class SpeechProviderTimeoutError(SpeechToTextError):
-    """Raised when Whisper request times out."""
+    """Raised when speech transcription request times out."""
 
     def __init__(self, message: str = "Speech transcription request timed out."):
         super().__init__(message, code="SPEECH_PROVIDER_TIMEOUT")
@@ -148,7 +148,7 @@ class SpeechProviderBusyError(SpeechToTextError):
 
 
 class SpeechProviderResponseError(SpeechToTextError):
-    """Raised when Whisper returns a non-200 or invalid payload."""
+    """Raised when speech transcription provider returns a non-200 or invalid payload."""
 
     def __init__(self, message: str = "Speech transcription provider returned an invalid response.", code: str = "SPEECH_PROVIDER_ERROR"):
         super().__init__(message, code=code)

@@ -75,19 +75,20 @@ class Settings(BaseSettings):
     RETENTION_CLEANUP_BATCH_SIZE: int = 50
     RETENTION_CLEANUP_MAX_TOTAL: int = 500
 
-    # Whisper Local Speech-to-Text Configuration (Phase 4A.2)
-    WHISPER_ENABLED: bool = True
-    WHISPER_BASE_URL: str = "http://127.0.0.1:8178"
-    WHISPER_CONNECT_TIMEOUT_SECONDS: float = 3.0
-    WHISPER_INFERENCE_TIMEOUT_SECONDS: float = 15.0
-    WHISPER_TOTAL_TIMEOUT_SECONDS: float = 18.0
-    WHISPER_MAX_UPLOAD_BYTES: int = 10 * 1024 * 1024  # 10 MB max upload
-    WHISPER_MAX_AUDIO_DURATION_SECONDS: float = 120.0  # 2 minutes max
-    WHISPER_CONVERSION_TIMEOUT_SECONDS: float = 10.0
-    WHISPER_MAX_CONCURRENT_REQUESTS: int = 1
-    WHISPER_MAX_QUEUE_WAIT_SECONDS: float = 5.0
-    WHISPER_TEMP_DIR: str = ".local-ai/tmp/stt"
-    WHISPER_CLEANUP_STALE_MINUTES: int = 60
+    # Local Speech-to-Text Audio Pipeline Configuration
+    STT_MAX_UPLOAD_BYTES: int = 10 * 1024 * 1024  # 10 MB max upload
+    STT_MAX_AUDIO_DURATION_SECONDS: float = 120.0  # 2 minutes max
+    STT_CONVERSION_TIMEOUT_SECONDS: float = 10.0
+    STT_TEMP_DIR: str = ".local-ai/tmp/stt"
+    STT_CLEANUP_STALE_MINUTES: int = 60
+
+    # Moonshine Medium Streaming Local Speech-to-Text Configuration (Phase 8A.3)
+    MOONSHINE_ENABLED: bool = True
+    MOONSHINE_BASE_URL: str = "http://127.0.0.1:8178"
+    MOONSHINE_SERVICE_TOKEN: str = ""
+    MOONSHINE_CONNECT_TIMEOUT_SECONDS: float = 3.0
+    MOONSHINE_INFERENCE_TIMEOUT_SECONDS: float = 30.0
+    MOONSHINE_TOTAL_TIMEOUT_SECONDS: float = 35.0
 
     # Kokoro Local Text-to-Speech Configuration (Phase 5A.3)
     KOKORO_ENABLED: bool = True

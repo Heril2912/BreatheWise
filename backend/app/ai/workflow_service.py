@@ -1024,6 +1024,13 @@ class WorkflowService:
         speech_meta = None
         try:
             from app.ai.speech_formatter import SpeechFormatter
+            effective_op = (
+                "cancel"
+                if prop.operation == "update_activity"
+                and isinstance(prop.proposed_changes, dict)
+                and prop.proposed_changes.get("status") == "cancelled"
+                else prop.operation
+            )
             speech_meta = SpeechFormatter.format_apply_outcome(
                 outcome=ProposalApplyResponse(
                     proposal_id=prop.id,
@@ -1034,7 +1041,7 @@ class WorkflowService:
                     message="Proposal successfully applied and activity committed.",
                 ),
                 activity_title=getattr(activity, "title", None),
-                operation=prop.operation,
+                operation=effective_op,
             )
         except Exception as e:
             logger.warning(f"Could not format speech for apply outcome: {e}")

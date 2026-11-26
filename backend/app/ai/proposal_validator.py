@@ -14,7 +14,7 @@ Guarantees:
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -451,6 +451,11 @@ class ProposalValidationService:
         q_text = (query_op.query_text or "").lower()
         is_range_query = any(w in q_text for w in ("week", "month", "all", "upcoming", "scheduled", "my activities"))
 
+        # If model omitted query_text (None) and target_date (None), check whether
+        # the user's own evidence quotes mention an authorized candidate title.
+        evidence_text = " ".join(ev.quote.lower() for ev in (query_op.evidence or []) if ev.quote)
+        norm_evidence = " ".join(evidence_text.split())
+
         if query_op.target_date:
             from_d = query_op.target_date
             to_d = query_op.target_date
@@ -459,16 +464,27 @@ class ProposalValidationService:
             from_d = request_date - timedelta(days=7)
             to_d = request_date + timedelta(days=30)
             notice_date = "the requested period"
+        elif q_text:
+            # Undated named lookup (e.g. "When is my morning walk?") must not
+            # silently restrict to today; search across active saved activities.
+            from_d = None
+            to_d = None
+            notice_date = "your saved activities"
+        elif norm_evidence:
+            from_d = None
+            to_d = None
+            notice_date = "your saved activities"
         else:
             from_d = request_date
             to_d = request_date
             notice_date = request_date.isoformat()
 
+        raw_q = query_op.query_text.strip() if query_op.query_text else None
         query = ActivityListQuery(
             status=query_op.status,
             from_date=from_d,
             to_date=to_d,
-            q=query_op.query_text,
+            q=raw_q if (raw_q and len(raw_q) <= 200) else None,
             unscheduled_only=query_op.unscheduled_only,
             include_archived=(query_op.status == ActivityStatusEnum.COMPLETED),
             limit=20,
@@ -481,6 +497,56 @@ class ProposalValidationService:
             actor_id=actor_id,
             query=query,
         )
+
+        # If conversational query_text (e.g. "my morning walk" or "morning walk scheduled")
+        # did not match as a literal substring, or if model omitted query_text while
+        # user evidence quotes mention a saved activity, resolve against authorized candidates
+        # under the exact same date/status/subject constraints.
+        lookup_phrase = raw_q or norm_evidence
+        if (total_count == 0 and raw_q) or (not raw_q and norm_evidence):
+            norm_q = " ".join(lookup_phrase.lower().split())
+            candidate_query = ActivityListQuery(
+                status=query_op.status,
+                from_date=from_d,
+                to_date=to_d,
+                q=None,
+                unscheduled_only=query_op.unscheduled_only,
+                include_archived=(query_op.status == ActivityStatusEnum.COMPLETED),
+                limit=50,
+                offset=0,
+            )
+            candidates, _ = ActivityService.list_activities(
+                db=db,
+                household_id=household_id,
+                actor_id=actor_id,
+                query=candidate_query,
+            )
+            matched = [
+                a for a in candidates
+                if (t_norm := " ".join(a.title.lower().split())) and (t_norm in norm_q or norm_q in t_norm)
+            ]
+            if matched:
+                activities = matched[:20]
+                total_count = len(matched)
+            elif not raw_q and not query_op.target_date:
+                # No named activity matched in evidence; fall back to today's schedule
+                today_query = ActivityListQuery(
+                    status=query_op.status,
+                    from_date=request_date,
+                    to_date=request_date,
+                    q=None,
+                    unscheduled_only=query_op.unscheduled_only,
+                    include_archived=(query_op.status == ActivityStatusEnum.COMPLETED),
+                    limit=20,
+                    offset=0,
+                )
+                activities, total_count = ActivityService.list_activities(
+                    db=db,
+                    household_id=household_id,
+                    actor_id=actor_id,
+                    query=today_query,
+                )
+                notice_date = request_date.isoformat()
 
         matches = [
             ActivityQueryMatch(

@@ -334,10 +334,14 @@ class InterpretationService:
                             "evidence": raw_op.get("evidence") or [],
                         }
                         cleaned_ops.append(cleaned_op)
-                    elif op_type == "update_activity":
+                    elif op_type in ("update_activity", "cancel_activity"):
                         t_id = raw_op.get("target_activity_id")
                         if t_id is None or str(t_id).strip().lower() in ("", "none", "null"):
-                            return None, "Operation 'update_activity' requires a valid 'target_activity_id'."
+                            return None, f"Operation '{op_type}' requires a valid 'target_activity_id'."
+                        if op_type == "update_activity" and (
+                            raw_op.get("target_status") is not None or raw_op.get("target_date") is not None
+                        ):
+                            return None, "Operation 'update_activity' does not accept 'target_status' or 'target_date'."
 
                         raw_time = raw_op.get("raw_time_expression")
                         s_start = raw_op.get("scheduled_start")
@@ -367,6 +371,7 @@ class InterpretationService:
                             "title": raw_op.get("title"),
                             "description": raw_op.get("description"),
                             "location": raw_op.get("location"),
+                            "status": raw_op.get("status") or ("cancelled" if op_type == "cancel_activity" else None),
                             "schedule_type": sched_type,
                             "scheduled_date": cleaned_date,
                             "scheduled_start": cleaned_start,
@@ -544,8 +549,8 @@ class InterpretationService:
                     return f"Clarification referenced candidate ID '{cid}' not in supplied candidates."
 
         elif isinstance(payload, RawQueryDecision):
-            for ev in payload.query_operation.evidence:
-                if ev.quote.lower() not in norm_user_text:
-                    return f"Evidence quote '{ev.quote}' not found in user input text."
+            payload.query_operation.evidence = [
+                ev for ev in payload.query_operation.evidence if ev.quote.lower() in norm_user_text
+            ]
 
         return None

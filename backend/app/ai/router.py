@@ -1327,7 +1327,7 @@ async def transcribe_audio(
     voice_service: VoiceTranscriptionService = Depends(get_voice_service),
 ) -> TranscriptResult:
     """
-    Transcribe a single bounded audio upload using private local Whisper service.
+    Transcribe a single bounded audio upload using the local speech-to-text service.
 
     Guarantees:
     - Authenticated session required.

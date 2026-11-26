@@ -52,7 +52,7 @@ function formatScheduleLabel(a: SavedActivity, timeZone: string): string {
     }
   }
   if (a.scheduled_date) {
-    return `${a.scheduled_date} (Time not set)`
+    return `${a.scheduled_date} (All day)`
   }
   return 'Not scheduled'
 }

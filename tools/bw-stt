@@ -1,0 +1,25 @@
+#!/usr/bin/env zsh
+set -euo pipefail
+
+SCRIPT_DIR="${0:A:h}"
+REPO_ROOT="${SCRIPT_DIR:h}"
+VENV_PYTHON="$REPO_ROOT/.local-ai/stt-venv/bin/python"
+MODEL_DIR="$REPO_ROOT/.local-ai/models/stt/moonshine/download.moonshine.ai/model/medium-streaming-en/quantized_26_11_02"
+
+if [[ ! -x "$VENV_PYTHON" ]]; then
+  echo "Error: Moonshine Python environment not found at $VENV_PYTHON" >&2
+  echo "Create .local-ai/stt-venv with Python 3.12 and install moonshine-voice==0.1.6, fastapi, uvicorn, python-multipart." >&2
+  exit 1
+fi
+
+if [[ ! -d "$MODEL_DIR" ]] || [[ -z "$(ls -A "$MODEL_DIR" 2>/dev/null)" ]]; then
+  echo "Error: Cached Moonshine Medium Streaming model not found at $MODEL_DIR" >&2
+  echo "Run: MOONSHINE_VOICE_CACHE=\"$REPO_ROOT/.local-ai/models/stt/moonshine\" \"$REPO_ROOT/.local-ai/stt-venv/bin/moonshine-voice\" download --stt --language en --model-arch 5" >&2
+  exit 1
+fi
+
+exec "$VENV_PYTHON" -m uvicorn moonshine_service.app:app \
+  --app-dir "$REPO_ROOT/tools" \
+  --host 127.0.0.1 \
+  --port 8178 \
+  --workers 1

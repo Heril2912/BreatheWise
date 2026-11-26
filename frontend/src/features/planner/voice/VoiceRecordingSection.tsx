@@ -202,7 +202,7 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
             if (err.code === 'SPEECH_PROVIDER_BUSY') {
               userMsg = 'Transcription service is currently busy. Please retry in a few moments.'
             } else {
-              userMsg = 'Local Whisper speech service is unavailable. Please check that whisper-server is running.'
+              userMsg = 'Local Moonshine speech service is unavailable. Please check that bw-stt is running.'
             }
           } else if (err.status === 504) {
             userMsg = 'Speech processing timed out on the server.'
@@ -437,7 +437,7 @@ export const VoiceRecordingSection: React.FC<VoiceRecordingSectionProps> = ({
       {isTranscribing && (
         <div className="voice-status-banner" role="status">
           <span className="voice-spinner" aria-hidden="true" />
-          <span>Normalizing audio and running local Whisper transcription...</span>
+          <span>Normalizing audio and running local transcription...</span>
           <button type="button" className="voice-btn-link" onClick={handleCancel}>
             Cancel
           </button>

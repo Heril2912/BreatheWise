@@ -234,7 +234,7 @@ function renderTaskSummary(m: ConversationMessageItem) {
                 {a.scheduled_start
                   ? ` · ${new Date(a.scheduled_start).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
                   : a.scheduled_date
-                    ? ` · ${a.scheduled_date}`
+                    ? ` · ${a.scheduled_date} (All day)`
                     : ' · Not scheduled'}
                 {a.status !== 'planned' ? ` (${a.status.replace('_', ' ')})` : ''}
               </li>
