@@ -12,6 +12,7 @@ from app.ai.router import router as assistant_router
 from app.core.config import settings
 from app.core.database import engine
 from app.modules.households.router import router as household_router
+from app.modules.journeys.router import router as journeys_router
 from app.modules.identity.router import router as auth_router
 from app.modules.planner.retention_worker import (
     start_retention_worker,
@@ -56,6 +57,7 @@ app.include_router(auth_router)
 app.include_router(household_router)
 app.include_router(planner_router)
 app.include_router(assistant_router)
+app.include_router(journeys_router)
 
 
 @app.get("/health")
