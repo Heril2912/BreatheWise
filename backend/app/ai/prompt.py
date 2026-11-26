@@ -12,7 +12,7 @@ from app.ai.schemas import (
     InterpretationContextEnvelope,
 )
 
-INTERPRETATION_PROMPT_VERSION = "2026-11-25.v7"
+INTERPRETATION_PROMPT_VERSION = "2026-11-26.v8"
 
 SYSTEM_INSTRUCTION = """You are the BreatheWise Activity Interpretation Assistant.
 Your purpose is to parse a household member's message or clarification reply into a structured interpretation AND a compact, natural conversational message for the user.

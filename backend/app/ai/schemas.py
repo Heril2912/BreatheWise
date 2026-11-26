@@ -25,7 +25,14 @@ from app.modules.planner.schemas import (
     SupportedOperationEnum,
 )
 
-INTERPRETATION_SCHEMA_VERSION = "2026-11-24.v4"
+INTERPRETATION_SCHEMA_VERSION = "2026-11-26.v5"
+
+
+class CrudFamilyEnum(str, Enum):
+    CREATE = "create"
+    READ = "read"
+    UPDATE = "update"
+    DELETE = "delete"
 
 
 class ScheduleTypeEnum(str, Enum):
@@ -58,6 +65,7 @@ class InterpretationEvidence(BaseModel):
 
 class RawProposedCreateActivity(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    crud_family: Literal[CrudFamilyEnum.CREATE] = CrudFamilyEnum.CREATE
     operation: Literal[SupportedOperationEnum.CREATE_ACTIVITY] = (
         SupportedOperationEnum.CREATE_ACTIVITY
     )
@@ -133,6 +141,7 @@ ALLOWED_CLEAR_FIELDS = {
 
 class RawProposedUpdateActivity(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    crud_family: Literal[CrudFamilyEnum.UPDATE] = CrudFamilyEnum.UPDATE
     operation: Literal[SupportedOperationEnum.UPDATE_ACTIVITY] = (
         SupportedOperationEnum.UPDATE_ACTIVITY
     )
@@ -202,10 +211,11 @@ class RawProposedUpdateActivity(BaseModel):
 
 class RawProposedQueryActivities(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    crud_family: Literal[CrudFamilyEnum.READ] = CrudFamilyEnum.READ
     operation: Literal[SupportedOperationEnum.QUERY_ACTIVITIES] = (
         SupportedOperationEnum.QUERY_ACTIVITIES
     )
-    query_text: str | None = Field(default=None, max_length=500)
+    query_text: str | None = Field(default=None, max_length=200)
     status: ActivityStatusEnum | None = None
     target_date: date | None = None
     unscheduled_only: bool = False
@@ -214,6 +224,7 @@ class RawProposedQueryActivities(BaseModel):
 
 class RawProposedReportProgress(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    crud_family: Literal[CrudFamilyEnum.UPDATE] = CrudFamilyEnum.UPDATE
     operation: Literal["report_progress"] = "report_progress"
     target_activity_id: uuid.UUID
     progress_kind: ProgressKindEnum
@@ -233,6 +244,7 @@ class RawProposedReportProgress(BaseModel):
 
 class RawProposedCorrectProgress(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    crud_family: Literal[CrudFamilyEnum.UPDATE] = CrudFamilyEnum.UPDATE
     operation: Literal["correct_progress"] = "correct_progress"
     target_activity_id: uuid.UUID
     target_report_id: uuid.UUID | None = None
@@ -253,6 +265,7 @@ class RawProposedCorrectProgress(BaseModel):
 
 class RawProposedCompleteActivity(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    crud_family: Literal[CrudFamilyEnum.UPDATE] = CrudFamilyEnum.UPDATE
     operation: Literal["complete_activity"] = "complete_activity"
     target_activity_id: uuid.UUID
     completion_time: datetime | None = None
@@ -261,9 +274,19 @@ class RawProposedCompleteActivity(BaseModel):
 
 class RawProposedReopenActivity(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    crud_family: Literal[CrudFamilyEnum.UPDATE] = CrudFamilyEnum.UPDATE
     operation: Literal["reopen_activity"] = "reopen_activity"
     target_activity_id: uuid.UUID
     target_status: ActivityStatusEnum = ActivityStatusEnum.PLANNED
+    evidence: list[InterpretationEvidence] = Field(default_factory=list, max_length=10)
+
+
+class RawProposedCancelActivity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    crud_family: Literal[CrudFamilyEnum.DELETE] = CrudFamilyEnum.DELETE
+    operation: Literal["cancel_activity"] = "cancel_activity"
+    target_activity_id: uuid.UUID
+    reason: str | None = Field(default=None, max_length=500)
     evidence: list[InterpretationEvidence] = Field(default_factory=list, max_length=10)
 
 
@@ -274,7 +297,8 @@ RawProposedOperation = Annotated[
     | RawProposedReportProgress
     | RawProposedCorrectProgress
     | RawProposedCompleteActivity
-    | RawProposedReopenActivity,
+    | RawProposedReopenActivity
+    | RawProposedCancelActivity,
     Field(discriminator="operation"),
 ]
 
