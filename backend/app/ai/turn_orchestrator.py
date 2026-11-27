@@ -103,7 +103,8 @@ def _extract_title_and_op(
     prop: AssistantProposal | None = None,
 ) -> tuple[str | None, str | None]:
     if outcome is not None:
-        op_val = outcome.operation.operation.value
+        raw_op_val = outcome.operation.operation
+        op_val = raw_op_val.value if hasattr(raw_op_val, "value") else str(raw_op_val)
         title = getattr(outcome.operation, "title", None) or getattr(
             outcome.operation, "activity_title", None
         )
@@ -400,7 +401,7 @@ async def execute_finalized_turn(
             expected_revision=outcome.workflow_revision,
         )
         title, op_name = _extract_title_and_op(outcome)
-        if (
+        if op_name == "cancel_activity" or (
             op_name == "update_activity"
             and getattr(getattr(outcome, "operation", None), "proposed_changes", None)
             and outcome.operation.proposed_changes.get("status") == "cancelled"
@@ -498,7 +499,17 @@ async def execute_finalized_turn(
     if policy.decision == ConversationActionDecision.NO_ACTION and isinstance(
         outcome, AssistantNoActionResponse
     ):
-        display = outcome.assistant_message or outcome.reason
+        raw_display = (outcome.assistant_message or "").strip()
+        if (
+            not raw_display
+            or _META_EXPLANATION_RE.search(raw_display)
+            or re.match(r"^(?:the\s+)?user\b", raw_display, re.IGNORECASE)
+            or "assistant_message" in raw_display.lower()
+            or "as per protocol" in raw_display.lower()
+        ):
+            display = "Hello! I'm here to help with your activities—just let me know what you'd like to schedule or update."
+        else:
+            display = raw_display
         speakable = (
             outcome.speech.text
             if outcome.speech

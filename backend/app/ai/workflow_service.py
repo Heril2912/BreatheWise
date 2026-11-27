@@ -39,6 +39,7 @@ from app.ai.schemas import (
     AssistantProposeResponse,
     AssistantQueryResponse,
     CandidateActivitySummary,
+    CancelActivityPreview,
     CompleteActivityPreview,
     CorrectProgressPreview,
     CreateActivityPreview,
@@ -371,6 +372,20 @@ class WorkflowService:
             proposed_changes = {
                 "target_status": operation.target_status.value,
             }
+            evidence = [ev.model_dump() for ev in operation.evidence]
+        elif isinstance(operation, CancelActivityPreview):
+            op_name = "cancel_activity"
+            target_activity_id = operation.target_activity_id
+            target_version = operation.target_version
+            before_state = {
+                "activity_title": operation.activity_title,
+                "previous_status": operation.previous_status.value,
+            }
+            proposed_changes = {
+                "status": "cancelled",
+                "reason": operation.reason,
+            }
+            clear_fields = []
             evidence = [ev.model_dump() for ev in operation.evidence]
         else:
             raise ValueError(f"Unsupported preview operation type {type(operation)}")
@@ -979,6 +994,65 @@ class WorkflowService:
                 req=reopen_req,
             )
             applied_activity_id = activity.id
+
+        elif prop.operation == "cancel_activity":
+            if not prop.target_activity_id or prop.target_version is None:
+                raise HTTPException(
+                    status_code=422, detail="Cancel activity proposal is missing target activity reference or expected version."
+                )
+
+            target_act = db.execute(
+                select(Activity)
+                .where(
+                    Activity.id == prop.target_activity_id,
+                    Activity.household_id == household_id,
+                )
+                .with_for_update()
+            ).scalar_one_or_none()
+
+            if not target_act:
+                raise HTTPException(
+                    status_code=404, detail="Target activity no longer exists."
+                )
+
+            if target_act.version != prop.target_version:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Target activity was modified since proposal review (expected version {prop.target_version}, current is {target_act.version}).",
+                )
+
+            if target_act.status == ActivityStatus.CANCELLED.value:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Target activity is already cancelled.",
+                )
+
+            # Dedicated cancellation: transitions status ONLY; never clears schedule/location/description or marks completion.
+            cancel_req = ManualUpdateActivityRequest(
+                expected_version=prop.target_version,
+                status=ActivityStatusEnum.CANCELLED,
+            )
+            activity = ActivityService.update_activity(
+                db=db,
+                household_id=household_id,
+                actor=actor,
+                activity_id=target_act.id,
+                req=cancel_req,
+            )
+            # Invalidate any granted travel consent on lifecycle cancellation when table is present
+            from sqlalchemy import inspect as sa_inspect
+            from app.modules.journeys.models import ActivityTravelConsent
+            from app.modules.journeys.service import TravelConsentService
+
+            if sa_inspect(db.connection()).has_table(ActivityTravelConsent.__tablename__):
+                consent_rec = db.execute(
+                    select(ActivityTravelConsent).where(
+                        ActivityTravelConsent.activity_id == activity.id
+                    )
+                ).scalar_one_or_none()
+                if consent_rec is not None:
+                    TravelConsentService.invalidate_on_lifecycle_or_material_change(consent_rec)
+            applied_activity_id = activity.id
         else:
             raise HTTPException(
                 status_code=422, detail=f"Unsupported proposal operation: {prop.operation}"
@@ -1026,9 +1100,12 @@ class WorkflowService:
             from app.ai.speech_formatter import SpeechFormatter
             effective_op = (
                 "cancel"
-                if prop.operation == "update_activity"
-                and isinstance(prop.proposed_changes, dict)
-                and prop.proposed_changes.get("status") == "cancelled"
+                if prop.operation == "cancel_activity"
+                or (
+                    prop.operation == "update_activity"
+                    and isinstance(prop.proposed_changes, dict)
+                    and prop.proposed_changes.get("status") == "cancelled"
+                )
                 else prop.operation
             )
             speech_meta = SpeechFormatter.format_apply_outcome(

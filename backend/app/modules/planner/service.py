@@ -382,7 +382,11 @@ class ActivityService:
         if query.status is not None:
             stmt = stmt.where(Activity.status == query.status.value)
         elif not query.include_archived:
-            stmt = stmt.where(Activity.status != ActivityStatus.COMPLETED.value)
+            stmt = stmt.where(
+                Activity.status.notin_(
+                    [ActivityStatus.COMPLETED.value, ActivityStatus.CANCELLED.value]
+                )
+            )
 
         if query.q and query.q.strip():
             stmt = stmt.where(Activity.title.ilike(f"%{query.q.strip()}%"))

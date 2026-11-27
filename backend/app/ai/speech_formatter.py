@@ -37,6 +37,7 @@ from app.ai.schemas import (
     AssistantNoActionResponse,
     AssistantProposeResponse,
     AssistantQueryResponse,
+    CancelActivityPreview,
     CompleteActivityPreview,
     CorrectProgressPreview,
     CreateActivityPreview,
@@ -220,6 +221,10 @@ class SpeechFormatter:
         elif isinstance(op, ReopenActivityPreview):
             title = sanitize_speech_text(op.activity_title)
             speech_text = f"Reopening {title} is ready for your review. It has not been saved yet."
+
+        elif isinstance(op, CancelActivityPreview):
+            title = sanitize_speech_text(op.activity_title)
+            speech_text = f"Cancelling {title} is ready for your review. No changes have been saved yet."
 
         ref_id = str(proposal.proposal_id) if hasattr(proposal, "proposal_id") else None
         return FormattedSpeech(

@@ -13,9 +13,11 @@ Guarantees:
 
 from __future__ import annotations
 
+import re
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -29,6 +31,7 @@ from app.ai.schemas import (
     AssistantProposeResponse,
     AssistantQueryResponse,
     CandidateActivitySummary,
+    CancelActivityPreview,
     CompleteActivityPreview,
     CorrectProgressPreview,
     CreateActivityPreview,
@@ -36,6 +39,7 @@ from app.ai.schemas import (
     RawClarifyDecision,
     RawNoActionDecision,
     RawProposeDecision,
+    RawProposedCancelActivity,
     RawProposedCompleteActivity,
     RawProposedCorrectProgress,
     RawProposedCreateActivity,
@@ -71,6 +75,20 @@ from app.modules.planner.service import ActivityService
 from app.modules.planner.progress_service import ProgressService
 
 
+_CREATE_VERB_RE = re.compile(
+    r"\b(?:add|create|new|schedule\s+(?:a\s+new|another)|book\s+(?:a\s+new|another))\b",
+    re.IGNORECASE,
+)
+_UPDATE_VERB_RE = re.compile(
+    r"\b(?:update|change|move|reschedule|edit|rename|shift|postpone|delay)\b",
+    re.IGNORECASE,
+)
+_CANCEL_OR_SET_RE = re.compile(
+    r"\b(?:cancel|delete|remove|set)\b",
+    re.IGNORECASE,
+)
+
+
 class ProposalValidationService:
     @classmethod
     def validate_and_build_preview(
@@ -87,6 +105,12 @@ class ProposalValidationService:
         candidate_versions: dict[uuid.UUID, int],
         request_date: date,
         is_capped: bool = False,
+        *,
+        user_text: str | None = None,
+        timezone: str = "UTC",
+        bound_candidate_ids: set[uuid.UUID] | None = None,
+        is_clarification_reply: bool = False,
+        current_focus_id: uuid.UUID | None = None,
     ) -> AssistantInterpretationResponse:
         """
         Takes raw interpretation outcome and validates it against current DB state.
@@ -123,7 +147,7 @@ class ProposalValidationService:
         # 2. Handle No Action
         if isinstance(outcome, RawNoActionDecision):
             return AssistantNoActionResponse(
-                assistant_message=outcome.assistant_message or outcome.reason,
+                assistant_message=outcome.assistant_message,
                 reason=outcome.reason,
             )
 
@@ -148,6 +172,37 @@ class ProposalValidationService:
             
             raw_op = outcome.operations[0]
 
+            # Guard 1: Enforce create vs update semantic consistency on fresh turns
+            if user_text and not is_clarification_reply:
+                intent_clarify = cls._check_create_update_intent_mismatch(
+                    db=db,
+                    household_id=household_id,
+                    actor=actor,
+                    raw_op=raw_op,
+                    user_text=user_text,
+                    timezone=timezone,
+                )
+                if intent_clarify is not None:
+                    return intent_clarify
+
+            # Guard 2: Enforce backend-owned target disambiguation before proposal creation
+            target_id = getattr(raw_op, "target_activity_id", None)
+            if target_id is not None and user_text is not None:
+                ambiguity_clarify = cls._check_target_ambiguity(
+                    db=db,
+                    household_id=household_id,
+                    actor=actor,
+                    raw_op=raw_op,
+                    target_id=target_id,
+                    user_text=user_text,
+                    timezone=timezone,
+                    bound_candidate_ids=bound_candidate_ids,
+                    is_clarification_reply=is_clarification_reply,
+                    current_focus_id=current_focus_id,
+                )
+                if ambiguity_clarify is not None:
+                    return ambiguity_clarify
+
             if isinstance(raw_op, RawProposedCreateActivity):
                 return cls._build_create_preview(
                     db=db,
@@ -159,6 +214,18 @@ class ProposalValidationService:
 
             elif isinstance(raw_op, RawProposedUpdateActivity):
                 return cls._build_update_preview(
+                    db=db,
+                    household_id=household_id,
+                    actor=actor,
+                    op=raw_op,
+                    candidate_versions=candidate_versions,
+                    assistant_message=outcome.assistant_message,
+                    user_text=user_text,
+                    timezone=timezone,
+                )
+
+            elif isinstance(raw_op, RawProposedCancelActivity):
+                return cls._build_cancel_activity_preview(
                     db=db,
                     household_id=household_id,
                     actor=actor,
@@ -297,6 +364,8 @@ class ProposalValidationService:
         op: RawProposedUpdateActivity,
         candidate_versions: dict[uuid.UUID, int],
         assistant_message: str | None = None,
+        user_text: str | None = None,
+        timezone: str = "UTC",
     ) -> AssistantInterpretationResponse:
         # Re-fetch target activity freshly from DB with lock or fresh read
         current_act = db.execute(
@@ -347,6 +416,17 @@ class ProposalValidationService:
                     error_code="STALE_CONTEXT",
                     message=f"Target activity was modified during interpretation (current version {current_act.version} != expected {initial_version}). Please re-evaluate.",
                 )
+
+        # Semantic consistency check: destination time requested in user_text vs proposed scheduled_start
+        if user_text and op.status != ActivityStatusEnum.CANCELLED:
+            time_clarify = cls._check_requested_destination_time_consistency(
+                user_text=user_text,
+                op=op,
+                current_act=current_act,
+                timezone=timezone,
+            )
+            if time_clarify is not None:
+                return time_clarify
 
         # Validate update request semantics against ManualUpdateActivityRequest
         try:
@@ -868,6 +948,466 @@ class ProposalValidationService:
             activity_title=current_act.title,
             target_status=target_status,
             previous_status=ActivityStatusEnum(current_act.status),
+            evidence=op.evidence,
+        )
+
+        return ProposalPreviewResult(
+            assistant_message=assistant_message,
+            operation=preview_op,
+        )
+
+    @classmethod
+    def _to_candidate_summary(cls, act: Activity) -> CandidateActivitySummary:
+        return CandidateActivitySummary(
+            id=act.id,
+            version=act.version,
+            title=act.title,
+            status=ActivityStatusEnum(act.status),
+            scheduled_date=act.scheduled_date,
+            scheduled_start=act.scheduled_start,
+            subject_type=SubjectTypeEnum(act.subject_type),
+        )
+
+    @classmethod
+    def _check_create_update_intent_mismatch(
+        cls,
+        *,
+        db: Session,
+        household_id: uuid.UUID,
+        actor: User,
+        raw_op: RawProposedOperation,
+        user_text: str,
+        timezone: str,
+    ) -> AssistantClarifyResponse | None:
+        has_create = bool(_CREATE_VERB_RE.search(user_text))
+        has_update = bool(_UPDATE_VERB_RE.search(user_text))
+        has_cancel_or_set = bool(_CANCEL_OR_SET_RE.search(user_text))
+
+        # Explicit create ("add ...") must not silently overwrite an existing record
+        if (
+            isinstance(raw_op, RawProposedUpdateActivity)
+            and raw_op.status != ActivityStatusEnum.CANCELLED
+            and has_create
+            and not has_update
+            and not has_cancel_or_set
+        ):
+            act = db.execute(
+                select(Activity).where(
+                    Activity.id == raw_op.target_activity_id,
+                    Activity.household_id == household_id,
+                )
+            ).scalar_one_or_none()
+            cands = (
+                [cls._to_candidate_summary(act)]
+                if act and ActivityService.can_view_activity(db, act, actor.id)
+                else []
+            )
+            title_label = act.title if act else (raw_op.title or "this activity")
+            q = (
+                f"You already have '{title_label}' scheduled. "
+                f"Did you want to add a new '{title_label}' activity or update the existing one?"
+            )
+            return AssistantClarifyResponse(
+                assistant_message=q,
+                question=q,
+                candidate_activities=cands,
+            )
+
+        # Explicit update ("move/reschedule/update/change ...") must not silently create
+        if isinstance(raw_op, RawProposedCreateActivity) and has_update and not has_create:
+            now_utc = datetime.now(UTC)
+            active_acts = (
+                db.execute(
+                    select(Activity)
+                    .where(
+                        Activity.household_id == household_id,
+                        Activity.status.in_(
+                            [ActivityStatus.PLANNED.value, ActivityStatus.IN_PROGRESS.value]
+                        ),
+                        (Activity.purge_eligible_at.is_(None))
+                        | (Activity.purge_eligible_at > now_utc),
+                    )
+                    .order_by(Activity.scheduled_start.asc().nullslast(), Activity.created_at.asc())
+                )
+                .scalars()
+                .all()
+            )
+            norm_title = " ".join((raw_op.title or "").lower().split())
+            permitted = [
+                a
+                for a in active_acts
+                if ActivityService.can_view_activity(db, a, actor.id)
+                and (not norm_title or norm_title in " ".join(a.title.lower().split()))
+            ][:10]
+            q = (
+                f"Which existing '{raw_op.title}' activity did you want to update?"
+                if permitted
+                else f"I couldn't find an existing '{raw_op.title}' activity to update. Did you want to add a new one instead?"
+            )
+            return AssistantClarifyResponse(
+                assistant_message=q,
+                question=q,
+                candidate_activities=[cls._to_candidate_summary(a) for a in permitted],
+            )
+
+        return None
+
+    @classmethod
+    def _check_target_ambiguity(
+        cls,
+        *,
+        db: Session,
+        household_id: uuid.UUID,
+        actor: User,
+        raw_op: RawProposedOperation,
+        target_id: uuid.UUID,
+        user_text: str,
+        timezone: str,
+        bound_candidate_ids: set[uuid.UUID] | None,
+        is_clarification_reply: bool,
+        current_focus_id: uuid.UUID | None,
+    ) -> AssistantClarifyResponse | None:
+        try:
+            tz = ZoneInfo(timezone or "UTC")
+        except (ZoneInfoNotFoundError, ValueError):
+            tz = ZoneInfo("UTC")
+
+        now_utc = datetime.now(UTC)
+        target_act = db.execute(
+            select(Activity).where(
+                Activity.id == target_id,
+                Activity.household_id == household_id,
+            )
+        ).scalar_one_or_none()
+        if not target_act or not ActivityService.can_view_activity(db, target_act, actor.id):
+            return None
+
+        # Determine relevant lifecycle statuses for the requested operation
+        if isinstance(raw_op, RawProposedReopenActivity):
+            allowed_statuses = [ActivityStatus.COMPLETED.value]
+        else:
+            allowed_statuses = [
+                ActivityStatus.PLANNED.value,
+                ActivityStatus.IN_PROGRESS.value,
+            ]
+
+        # If responding to a bound clarification, scope strictly to permitted active bound candidates
+        if is_clarification_reply and bound_candidate_ids:
+            bound_acts = (
+                db.execute(
+                    select(Activity)
+                    .where(
+                        Activity.household_id == household_id,
+                        Activity.id.in_(list(bound_candidate_ids)),
+                        Activity.status.in_(allowed_statuses),
+                        (Activity.purge_eligible_at.is_(None))
+                        | (Activity.purge_eligible_at > now_utc),
+                    )
+                    .order_by(Activity.scheduled_start.asc().nullslast(), Activity.created_at.asc())
+                )
+                .scalars()
+                .all()
+            )
+            candidates = [
+                a for a in bound_acts if ActivityService.can_view_activity(db, a, actor.id)
+            ]
+            if candidates and target_id not in {a.id for a in candidates}:
+                return cls._format_ambiguity_clarification(candidates, tz)
+        else:
+            same_title_acts = (
+                db.execute(
+                    select(Activity)
+                    .where(
+                        Activity.household_id == household_id,
+                        Activity.title.ilike(target_act.title),
+                        Activity.status.in_(allowed_statuses),
+                        (Activity.purge_eligible_at.is_(None))
+                        | (Activity.purge_eligible_at > now_utc),
+                    )
+                    .order_by(Activity.scheduled_start.asc().nullslast(), Activity.created_at.asc())
+                )
+                .scalars()
+                .all()
+            )
+            candidates = [
+                a for a in same_title_acts if ActivityService.can_view_activity(db, a, actor.id)
+            ]
+
+        if len(candidates) <= 1:
+            return None
+
+        text_lower = user_text.lower()
+        # Explicit UUID selection resolves unambiguously
+        if str(target_id).lower() in text_lower:
+            return None
+
+        # Explicit conversational pronoun reference to valid focus when title is NOT repeated
+        title_lower = " ".join(target_act.title.lower().split())
+        if (
+            not is_clarification_reply
+            and current_focus_id == target_id
+            and title_lower not in text_lower
+            and re.search(r"\b(?:it|this|that|this one|that one)\b", text_lower)
+        ):
+            return None
+
+        # Check distinguishing date/time tokens across all permitted candidates
+        def _tokens_for(act: Activity) -> tuple[set[str], set[str]]:
+            time_toks: set[str] = set()
+            date_toks: set[str] = set()
+            local_day: date | None = None
+            if act.scheduled_start is not None:
+                local_dt = (
+                    act.scheduled_start.replace(tzinfo=UTC).astimezone(tz)
+                    if act.scheduled_start.tzinfo is None
+                    else act.scheduled_start.astimezone(tz)
+                )
+                local_day = local_dt.date()
+                h12 = local_dt.hour % 12 or 12
+                ampm = "am" if local_dt.hour < 12 else "pm"
+                time_toks.update(
+                    {
+                        f"{h12} {ampm}",
+                        f"{h12}{ampm}",
+                        f"{h12}:{local_dt.minute:02d} {ampm}",
+                        f"{h12}:{local_dt.minute:02d}{ampm}",
+                        f"{local_dt.hour:02d}:{local_dt.minute:02d}",
+                    }
+                )
+                if local_dt.minute == 0:
+                    time_toks.add(f"{h12}:00")
+            elif act.scheduled_date is not None:
+                local_day = act.scheduled_date
+
+            if local_day is not None:
+                date_toks.update(
+                    {
+                        local_day.isoformat(),
+                        local_day.strftime("%b %d").lower(),
+                        local_day.strftime("%B %d").lower(),
+                        local_day.strftime("%A").lower(),
+                    }
+                )
+            return date_toks, time_toks
+
+        target_dates, target_times = _tokens_for(target_act)
+        other_dates: set[str] = set()
+        other_times: set[str] = set()
+        for other in candidates:
+            if other.id != target_act.id:
+                od, ot = _tokens_for(other)
+                other_dates.update(od)
+                other_times.update(ot)
+
+        unique_times = target_times - other_times
+        unique_dates = target_dates - other_dates
+        has_unique_time = any(tok in text_lower for tok in unique_times)
+        has_unique_date = any(tok in text_lower for tok in unique_dates)
+
+        if has_unique_time or has_unique_date:
+            return None
+
+        return cls._format_ambiguity_clarification(candidates, tz)
+
+    @classmethod
+    def _format_ambiguity_clarification(
+        cls,
+        candidates: list[Activity],
+        tz: ZoneInfo,
+    ) -> AssistantClarifyResponse:
+        options: list[str] = []
+        for idx, act in enumerate(candidates, start=1):
+            if act.scheduled_start is not None:
+                local_dt = (
+                    act.scheduled_start.replace(tzinfo=UTC).astimezone(tz)
+                    if act.scheduled_start.tzinfo is None
+                    else act.scheduled_start.astimezone(tz)
+                )
+                when = local_dt.strftime("%b %d at %I:%M %p")
+            elif act.scheduled_date is not None:
+                when = act.scheduled_date.strftime("%b %d")
+            else:
+                when = "unscheduled"
+            options.append(f"{idx}) {act.title} ({when})")
+        title_label = candidates[0].title if candidates else "activity"
+        question = (
+            f"I found {len(candidates)} matching '{title_label}' activities: "
+            + "; ".join(options)
+            + ". Which one did you mean?"
+        )
+        return AssistantClarifyResponse(
+            assistant_message=question,
+            question=question,
+            candidate_activities=[cls._to_candidate_summary(a) for a in candidates],
+        )
+
+    @classmethod
+    def _check_requested_destination_time_consistency(
+        cls,
+        *,
+        user_text: str,
+        op: RawProposedUpdateActivity,
+        current_act: Activity,
+        timezone: str,
+    ) -> AssistantClarifyResponse | None:
+        """
+        Verify that an unambiguous requested destination time (e.g., "move the 9 am X to 10 am")
+        matches the proposed scheduled_start in the user's timezone. Never inspects model reason/note.
+        """
+        to_matches = list(
+            re.finditer(
+                r"\b(?:to|->)\s*(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?\b",
+                user_text,
+                re.IGNORECASE,
+            )
+        )
+        chosen_match = to_matches[-1] if to_matches else None
+
+        if chosen_match is None and _UPDATE_VERB_RE.search(user_text):
+            stripped = re.sub(
+                r"\b(?:the|from)\s+\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?\b",
+                " ",
+                user_text,
+                flags=re.IGNORECASE,
+            )
+            alt_matches = list(
+                re.finditer(
+                    r"\b(?:at|for)\s*(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?\b",
+                    stripped,
+                    re.IGNORECASE,
+                )
+            )
+            if alt_matches:
+                chosen_match = alt_matches[-1]
+
+        if chosen_match is None:
+            return None
+
+        raw_h = int(chosen_match.group(1))
+        raw_m = int(chosen_match.group(2)) if chosen_match.group(2) is not None else 0
+        raw_ampm = (chosen_match.group(3) or "").replace(".", "").lower()
+
+        if raw_m >= 60 or raw_h > 23:
+            return None
+
+        # Ambiguous bare 1-12 number without AM/PM and without 24h context
+        if not raw_ampm and chosen_match.group(2) is None and 1 <= raw_h <= 12:
+            q = f"Did you mean {raw_h}:00 AM or {raw_h}:00 PM for '{current_act.title}'?"
+            return AssistantClarifyResponse(
+                assistant_message=q,
+                question=q,
+                candidate_activities=[cls._to_candidate_summary(current_act)],
+            )
+
+        if raw_ampm == "am":
+            dest_h = 0 if raw_h == 12 else raw_h
+        elif raw_ampm == "pm":
+            dest_h = 12 if raw_h == 12 else raw_h + 12
+        else:
+            dest_h = raw_h
+
+        if dest_h > 23:
+            return None
+
+        try:
+            tz = ZoneInfo(timezone or "UTC")
+        except (ZoneInfoNotFoundError, ValueError):
+            tz = ZoneInfo("UTC")
+
+        matches_proposed = False
+        if op.scheduled_start is not None:
+            local_dt = (
+                op.scheduled_start.replace(tzinfo=tz)
+                if op.scheduled_start.tzinfo is None
+                else op.scheduled_start.astimezone(tz)
+            )
+            matches_proposed = (local_dt.hour, local_dt.minute) == (dest_h, raw_m)
+
+        if matches_proposed:
+            return None
+
+        h12 = dest_h % 12 or 12
+        ampm_label = "AM" if dest_h < 12 else "PM"
+        dest_label = f"{h12}:{raw_m:02d} {ampm_label}"
+        q = (
+            f"You asked to move '{current_act.title}' to {dest_label}, "
+            f"which didn't match the proposed schedule. Should I reschedule '{current_act.title}' to {dest_label}?"
+        )
+        return AssistantClarifyResponse(
+            assistant_message=q,
+            question=q,
+            candidate_activities=[cls._to_candidate_summary(current_act)],
+        )
+
+    @classmethod
+    def _build_cancel_activity_preview(
+        cls,
+        db: Session,
+        household_id: uuid.UUID,
+        actor: User,
+        op: RawProposedCancelActivity,
+        candidate_versions: dict[uuid.UUID, int],
+        assistant_message: str | None = None,
+    ) -> AssistantInterpretationResponse:
+        current_act = db.execute(
+            select(Activity).where(
+                Activity.id == op.target_activity_id,
+                Activity.household_id == household_id,
+            )
+        ).scalar_one_or_none()
+
+        if not current_act:
+            return AssistantErrorResponse(
+                error_code="TARGET_NOT_FOUND",
+                message="Target activity not found or no longer exists in this household.",
+            )
+
+        if not ActivityService.can_view_activity(db, current_act, actor.id):
+            return AssistantErrorResponse(
+                error_code="PERMISSION_DENIED",
+                message="Target activity is not accessible.",
+            )
+
+        if current_act.subject_type == SubjectType.ADULT.value and current_act.subject_user_id != actor.id:
+            return AssistantErrorResponse(
+                error_code="PERMISSION_DENIED",
+                message="Cannot cancel another adult's activity.",
+            )
+
+        if current_act.subject_type == SubjectType.CHILD.value:
+            guardian = db.execute(
+                select(GuardianRelationship).where(
+                    GuardianRelationship.child_id == current_act.subject_child_id,
+                    GuardianRelationship.user_id == actor.id,
+                    GuardianRelationship.status == "active",
+                )
+            ).scalar_one_or_none()
+            if not guardian:
+                return AssistantErrorResponse(
+                    error_code="PERMISSION_DENIED",
+                    message="Only active guardians may cancel a child's activity.",
+                )
+
+        if op.target_activity_id in candidate_versions:
+            initial_version = candidate_versions[op.target_activity_id]
+            if current_act.version != initial_version:
+                return AssistantErrorResponse(
+                    error_code="STALE_CONTEXT",
+                    message=f"Target activity was modified during interpretation (current version {current_act.version} != expected {initial_version}). Please re-evaluate.",
+                )
+
+        if current_act.status == ActivityStatus.CANCELLED.value:
+            return AssistantErrorResponse(
+                error_code="INVALID_STATE",
+                message="Activity is already cancelled.",
+            )
+
+        preview_op = CancelActivityPreview(
+            target_activity_id=current_act.id,
+            target_version=current_act.version,
+            activity_title=current_act.title,
+            previous_status=ActivityStatusEnum(current_act.status),
+            reason=op.reason,
             evidence=op.evidence,
         )
 

@@ -13,9 +13,11 @@ Orchestrates:
 from __future__ import annotations
 
 import logging
+import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import ValidationError
 
@@ -44,6 +46,7 @@ from app.ai.schemas import (
     RawInterpretationPayload,
     RawNoActionDecision,
     RawProposeDecision,
+    RawProposedCancelActivity,
     RawProposedCompleteActivity,
     RawProposedCorrectProgress,
     RawProposedCreateActivity,
@@ -67,6 +70,92 @@ def _is_time_only(val: Any) -> bool:
         parts = s.split(":")
         return len(parts) in (2, 3)
     return False
+
+
+_EXPLICIT_CALENDAR_DATE_RE = re.compile(
+    r"\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|"
+    r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2}|"
+    r"\d{1,2}(?:st|nd|rd|th))\b",
+    re.IGNORECASE,
+)
+_AMBIGUOUS_RELATIVE_DATE_RE = re.compile(
+    r"\b(?:next\s+week|this\s+weekend|sometime|later|soon|next\s+(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*)\b",
+    re.IGNORECASE,
+)
+
+
+def resolve_relative_date_if_unambiguous(user_text: str, request_local_date: date) -> date | None:
+    """
+    Resolve supported unambiguous relative date expressions strictly from request_local_date.
+    Returns None when no unambiguous relative expression is present or an explicit/ambiguous date appears.
+    """
+    if not user_text:
+        return None
+    text = user_text.lower()
+    if _EXPLICIT_CALENDAR_DATE_RE.search(text) or _AMBIGUOUS_RELATIVE_DATE_RE.search(text):
+        return None
+
+    has_day_after = bool(re.search(r"\bday\s+after\s+tomorrow\b", text))
+    # Strip 'day after tomorrow' before checking 'tomorrow'
+    text_no_dat = re.sub(r"\bday\s+after\s+tomorrow\b", " ", text)
+    has_tomorrow = bool(re.search(r"\btomorrow\b", text_no_dat))
+    has_today = bool(re.search(r"\b(?:today|tonight)\b", text_no_dat))
+
+    matches: list[date] = []
+    if has_day_after:
+        matches.append(request_local_date + timedelta(days=2))
+    if has_tomorrow:
+        matches.append(request_local_date + timedelta(days=1))
+    if has_today:
+        matches.append(request_local_date)
+
+    if len(matches) == 1:
+        return matches[0]
+    return None
+
+
+def _apply_authoritative_relative_date(
+    payload: RawInterpretationPayload,
+    user_text: str,
+    request_timestamp: datetime,
+    tz_name: str,
+) -> None:
+    """Ground unambiguous relative dates in request-local date without altering explicit dates."""
+    try:
+        tz = ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        tz = ZoneInfo("UTC")
+    request_local_date = request_timestamp.astimezone(tz).date()
+    auth_date = resolve_relative_date_if_unambiguous(user_text, request_local_date)
+    if auth_date is None:
+        return
+
+    def _retarget_dt(dt: datetime, target_day: date) -> datetime:
+        local_dt = dt.replace(tzinfo=tz) if dt.tzinfo is None else dt.astimezone(tz)
+        if local_dt.date() == target_day:
+            return dt
+        corrected_local = local_dt.replace(year=target_day.year, month=target_day.month, day=target_day.day)
+        return corrected_local.replace(tzinfo=None) if dt.tzinfo is None else corrected_local
+
+    if isinstance(payload, RawProposeDecision):
+        for op in payload.operations:
+            if isinstance(op, (RawProposedCreateActivity, RawProposedUpdateActivity)):
+                if op.scheduled_start is not None:
+                    local_start = (
+                        op.scheduled_start.replace(tzinfo=tz)
+                        if op.scheduled_start.tzinfo is None
+                        else op.scheduled_start.astimezone(tz)
+                    )
+                    day_delta = auth_date - local_start.date()
+                    if day_delta != timedelta(0):
+                        op.scheduled_start = _retarget_dt(op.scheduled_start, auth_date)
+                        if op.scheduled_end is not None:
+                            op.scheduled_end = op.scheduled_end + day_delta
+                elif op.scheduled_date is not None and op.scheduled_date != auth_date:
+                    op.scheduled_date = auth_date
+    elif isinstance(payload, RawQueryDecision):
+        if payload.query_operation.target_date is not None and payload.query_operation.target_date != auth_date:
+            payload.query_operation.target_date = auth_date
 
 
 class InterpretationService:
@@ -93,6 +182,23 @@ class InterpretationService:
         prompt_version = INTERPRETATION_PROMPT_VERSION
         schema_version = INTERPRETATION_SCHEMA_VERSION
         model_name = self.config.LMSTUDIO_MODEL
+
+        logger.info(
+            "interpret_text context: prompt=%s schema=%s candidates=%d details=%s truncated=%s",
+            prompt_version,
+            schema_version,
+            len(context.candidates),
+            [
+                {
+                    "id": str(c.id),
+                    "v": c.version,
+                    "status": c.status.value,
+                    "sched": str(c.scheduled_date or c.scheduled_start or "unscheduled"),
+                }
+                for c in context.candidates
+            ],
+            context.retrieval_scope.truncated if context.retrieval_scope else None,
+        )
 
         # 1. Enforce length bounds on user text and context
         if len(context.user_text) > self.config.LMSTUDIO_MAX_INPUT_CHARS:
@@ -191,6 +297,14 @@ class InterpretationService:
                 error_message=f"Model output violated strict schema contract: {parse_error}",
                 diagnostics=diag,
             )
+
+        # 4b. Ground unambiguous relative dates authoritatively in request-local date
+        _apply_authoritative_relative_date(
+            parsed_payload,
+            context.user_text,
+            context.request_timestamp,
+            context.timezone,
+        )
 
         # 5. Check candidate reference validity and evidence quote presence
         valid_candidate_ids = {c.id for c in context.candidates}
@@ -334,14 +448,36 @@ class InterpretationService:
                             "evidence": raw_op.get("evidence") or [],
                         }
                         cleaned_ops.append(cleaned_op)
-                    elif op_type in ("update_activity", "cancel_activity"):
+                    elif op_type == "cancel_activity":
                         t_id = raw_op.get("target_activity_id")
                         if t_id is None or str(t_id).strip().lower() in ("", "none", "null"):
-                            return None, f"Operation '{op_type}' requires a valid 'target_activity_id'."
-                        if op_type == "update_activity" and (
-                            raw_op.get("target_status") is not None or raw_op.get("target_date") is not None
-                        ):
-                            return None, "Operation 'update_activity' does not accept 'target_status' or 'target_date'."
+                            return None, "Operation 'cancel_activity' requires a valid 'target_activity_id'."
+                        try:
+                            uuid.UUID(str(t_id).strip())
+                        except ValueError:
+                            return None, "Operation 'cancel_activity' received invalid non-UUID 'target_activity_id' from provider."
+                        # Reject explicit completion contradiction; otherwise flat provider schema
+                        # irrelevant fields (clear_fields, completion_time, target_status, schedule/metadata)
+                        # are explicitly dropped so cancellation never clears fields or marks completion.
+                        raw_status = raw_op.get("status")
+                        if raw_status is not None and str(raw_status).strip().lower() == "completed":
+                            return None, "Operation 'cancel_activity' cannot specify contradictory status 'completed'."
+                        cleaned_ops.append({
+                            "operation": "cancel_activity",
+                            "target_activity_id": t_id,
+                            "reason": raw_op.get("reason") or raw_op.get("note"),
+                            "evidence": raw_op.get("evidence") or [],
+                        })
+                    elif op_type == "update_activity":
+                        t_id = raw_op.get("target_activity_id")
+                        if t_id is None or str(t_id).strip().lower() in ("", "none", "null"):
+                            return None, "Operation 'update_activity' requires a valid 'target_activity_id'."
+                        try:
+                            uuid.UUID(str(t_id).strip())
+                        except ValueError:
+                            return None, "Operation 'update_activity' received invalid non-UUID 'target_activity_id' from provider."
+                        if raw_op.get("target_status") is not None:
+                            return None, "Operation 'update_activity' does not accept 'target_status'."
 
                         raw_time = raw_op.get("raw_time_expression")
                         s_start = raw_op.get("scheduled_start")
@@ -358,6 +494,22 @@ class InterpretationService:
                         cleaned_start = s_start if s_start and s_start != "none" else None
                         cleaned_end = raw_end if raw_end and raw_end != "none" else None
 
+                        # Reject contradictory cancellation + field edits/clears in update_activity
+                        if raw_op.get("status") == "cancelled":
+                            has_contradictory_edits = any(
+                                [
+                                    bool(raw_op.get("clear_fields")),
+                                    raw_op.get("title") is not None,
+                                    raw_op.get("description") is not None,
+                                    raw_op.get("location") is not None,
+                                    cleaned_date is not None,
+                                    cleaned_start is not None,
+                                    cleaned_end is not None,
+                                ]
+                            )
+                            if has_contradictory_edits:
+                                return None, "Contradictory 'update_activity' payload: cannot combine status='cancelled' with field edits or clear_fields."
+
                         sched_type = raw_op.get("schedule_type")
                         if cleaned_start is not None:
                             sched_type = "exact_time"
@@ -371,7 +523,7 @@ class InterpretationService:
                             "title": raw_op.get("title"),
                             "description": raw_op.get("description"),
                             "location": raw_op.get("location"),
-                            "status": raw_op.get("status") or ("cancelled" if op_type == "cancel_activity" else None),
+                            "status": raw_op.get("status"),
                             "schedule_type": sched_type,
                             "scheduled_date": cleaned_date,
                             "scheduled_start": cleaned_start,
@@ -383,78 +535,66 @@ class InterpretationService:
                             "evidence": raw_op.get("evidence") or [],
                         }
                         cleaned_ops.append(cleaned_op)
-                    elif op_type == "report_progress":
+                    elif op_type in ("report_progress", "correct_progress", "complete_activity", "reopen_activity"):
                         t_id = raw_op.get("target_activity_id")
                         if t_id is None or str(t_id).strip().lower() in ("", "none", "null"):
-                            return None, "Operation 'report_progress' requires a valid 'target_activity_id'."
-                        amount = raw_op.get("amount")
-                        if amount is None:
-                            return None, "Operation 'report_progress' requires 'amount'."
-                        unit = raw_op.get("unit")
-                        if not unit:
-                            return None, "Operation 'report_progress' requires 'unit'."
-                        p_kind = raw_op.get("progress_kind")
-                        if not p_kind:
-                            # Infer kind from unit
-                            if str(unit).lower() in ("minutes", "hours"):
-                                p_kind = "duration"
-                            else:
-                                p_kind = "count"
-                        cleaned_op = {
-                            "operation": "report_progress",
-                            "target_activity_id": t_id,
-                            "progress_kind": p_kind,
-                            "amount": float(amount),
-                            "unit": unit,
-                            "occurrence_time": raw_op.get("occurrence_time"),
-                            "note": raw_op.get("note"),
-                            "evidence": raw_op.get("evidence") or [],
-                        }
-                        cleaned_ops.append(cleaned_op)
-                    elif op_type == "correct_progress":
-                        t_id = raw_op.get("target_activity_id")
-                        if t_id is None or str(t_id).strip().lower() in ("", "none", "null"):
-                            return None, "Operation 'correct_progress' requires a valid 'target_activity_id'."
-                        amount = raw_op.get("amount")
-                        if amount is None:
-                            return None, "Operation 'correct_progress' requires 'amount'."
-                        unit = raw_op.get("unit")
-                        if not unit:
-                            return None, "Operation 'correct_progress' requires 'unit'."
-                        cleaned_op = {
-                            "operation": "correct_progress",
-                            "target_activity_id": t_id,
-                            "target_report_id": raw_op.get("target_report_id"),
-                            "amount": float(amount),
-                            "unit": unit,
-                            "occurrence_time": raw_op.get("occurrence_time"),
-                            "note": raw_op.get("note"),
-                            "correction_reason": raw_op.get("correction_reason"),
-                            "evidence": raw_op.get("evidence") or [],
-                        }
-                        cleaned_ops.append(cleaned_op)
-                    elif op_type == "complete_activity":
-                        t_id = raw_op.get("target_activity_id")
-                        if t_id is None or str(t_id).strip().lower() in ("", "none", "null"):
-                            return None, "Operation 'complete_activity' requires a valid 'target_activity_id'."
-                        cleaned_op = {
-                            "operation": "complete_activity",
-                            "target_activity_id": t_id,
-                            "completion_time": raw_op.get("completion_time"),
-                            "evidence": raw_op.get("evidence") or [],
-                        }
-                        cleaned_ops.append(cleaned_op)
-                    elif op_type == "reopen_activity":
-                        t_id = raw_op.get("target_activity_id")
-                        if t_id is None or str(t_id).strip().lower() in ("", "none", "null"):
-                            return None, "Operation 'reopen_activity' requires a valid 'target_activity_id'."
-                        cleaned_op = {
-                            "operation": "reopen_activity",
-                            "target_activity_id": t_id,
-                            "target_status": raw_op.get("target_status") or "planned",
-                            "evidence": raw_op.get("evidence") or [],
-                        }
-                        cleaned_ops.append(cleaned_op)
+                            return None, f"Operation '{op_type}' requires a valid 'target_activity_id'."
+                        try:
+                            uuid.UUID(str(t_id).strip())
+                        except ValueError:
+                            return None, f"Operation '{op_type}' received invalid non-UUID 'target_activity_id' from provider."
+                        if op_type == "report_progress":
+                            amount = raw_op.get("amount")
+                            if amount is None:
+                                return None, "Operation 'report_progress' requires 'amount'."
+                            unit = raw_op.get("unit")
+                            if not unit:
+                                return None, "Operation 'report_progress' requires 'unit'."
+                            p_kind = raw_op.get("progress_kind")
+                            if not p_kind:
+                                p_kind = "duration" if str(unit).lower() in ("minutes", "hours") else "count"
+                            cleaned_ops.append({
+                                "operation": "report_progress",
+                                "target_activity_id": t_id,
+                                "progress_kind": p_kind,
+                                "amount": float(amount),
+                                "unit": unit,
+                                "occurrence_time": raw_op.get("occurrence_time"),
+                                "note": raw_op.get("note"),
+                                "evidence": raw_op.get("evidence") or [],
+                            })
+                        elif op_type == "correct_progress":
+                            amount = raw_op.get("amount")
+                            if amount is None:
+                                return None, "Operation 'correct_progress' requires 'amount'."
+                            unit = raw_op.get("unit")
+                            if not unit:
+                                return None, "Operation 'correct_progress' requires 'unit'."
+                            cleaned_ops.append({
+                                "operation": "correct_progress",
+                                "target_activity_id": t_id,
+                                "target_report_id": raw_op.get("target_report_id"),
+                                "amount": float(amount),
+                                "unit": unit,
+                                "occurrence_time": raw_op.get("occurrence_time"),
+                                "note": raw_op.get("note"),
+                                "correction_reason": raw_op.get("correction_reason"),
+                                "evidence": raw_op.get("evidence") or [],
+                            })
+                        elif op_type == "complete_activity":
+                            cleaned_ops.append({
+                                "operation": "complete_activity",
+                                "target_activity_id": t_id,
+                                "completion_time": raw_op.get("completion_time"),
+                                "evidence": raw_op.get("evidence") or [],
+                            })
+                        else:
+                            cleaned_ops.append({
+                                "operation": "reopen_activity",
+                                "target_activity_id": t_id,
+                                "target_status": raw_op.get("target_status") or "planned",
+                                "evidence": raw_op.get("evidence") or [],
+                            })
                     else:
                         cleaned_ops.append(raw_op)
 
@@ -477,22 +617,24 @@ class InterpretationService:
                 return RawClarifyDecision.model_validate(clean_data), None
 
             elif decision == "query":
-                # Provider schema may put query fields directly in root or operations
+                # Provider schema may put query fields in query_operation or operations
                 q_op = data.get("query_operation")
                 if not q_op and data.get("operations"):
                     for op in data["operations"]:
                         if isinstance(op, dict) and op.get("operation") == "query_activities":
-                            q_op = op
+                            q_op = {
+                                "operation": "query_activities",
+                                "query_text": op.get("query_text"),
+                                "status": op.get("status"),
+                                "target_date": op.get("target_date"),
+                                "unscheduled_only": bool(op.get("unscheduled_only", False)),
+                                "evidence": op.get("evidence") or [],
+                            }
                             break
-                if not q_op:
-                    q_op = {
-                        "operation": "query_activities",
-                        "query_text": data.get("reason") or "activities",
-                        "evidence": [{"quote": "activities"}],
-                    }
-                else:
-                    if not q_op.get("evidence"):
-                        q_op["evidence"] = [{"quote": q_op.get("query_text") or "activities"}]
+                if not isinstance(q_op, dict):
+                    return None, "'query' decision requires a valid 'query_operation' payload."
+                if q_op.get("evidence") is None:
+                    q_op = {**q_op, "evidence": []}
                 clean_data = {
                     "decision": "query",
                     "assistant_message": data.get("assistant_message"),
@@ -502,7 +644,8 @@ class InterpretationService:
 
             elif decision == "no_action":
                 reason = data.get("reason") or data.get("assistant_message") or "No action required for this request."
-                assistant_msg = data.get("assistant_message") or reason
+                raw_msg = (data.get("assistant_message") or "").strip()
+                assistant_msg = raw_msg or None
                 clean_data = {
                     "decision": "no_action",
                     "assistant_message": assistant_msg,
@@ -532,7 +675,7 @@ class InterpretationService:
 
         if isinstance(payload, RawProposeDecision):
             for op in payload.operations:
-                if isinstance(op, (RawProposedUpdateActivity, RawProposedReportProgress, RawProposedCorrectProgress, RawProposedCompleteActivity, RawProposedReopenActivity)):
+                if isinstance(op, (RawProposedUpdateActivity, RawProposedCancelActivity, RawProposedReportProgress, RawProposedCorrectProgress, RawProposedCompleteActivity, RawProposedReopenActivity)):
                     if op.target_activity_id not in valid_candidate_ids:
                         return (
                             f"Model referenced candidate ID '{op.target_activity_id}' "

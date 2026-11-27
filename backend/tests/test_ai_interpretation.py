@@ -369,7 +369,7 @@ async def test_service_clarify_decision(test_settings: Settings):
     context = InterpretationContextEnvelope(
         user_text="Move it to eight.",
         timezone="UTC",
-        request_timestamp=datetime.now(timezone.utc),
+        request_timestamp=datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc),
         candidates=[],
     )
 
@@ -403,7 +403,7 @@ async def test_service_query_decision(test_settings: Settings):
     context = InterpretationContextEnvelope(
         user_text="What activities do I have tomorrow?",
         timezone="UTC",
-        request_timestamp=datetime.now(timezone.utc),
+        request_timestamp=datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc),
         candidates=[],
     )
 
@@ -440,7 +440,7 @@ async def test_service_no_action_for_negation_or_tentative(test_settings: Settin
     context = InterpretationContextEnvelope(
         user_text="Do not cancel my walk tomorrow.",
         timezone="UTC",
-        request_timestamp=datetime.now(timezone.utc),
+        request_timestamp=datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc),
         candidates=[],
     )
 
@@ -503,7 +503,7 @@ async def test_service_rejects_invented_evidence_quote(test_settings: Settings):
     context = InterpretationContextEnvelope(
         user_text="Schedule a yoga session",
         timezone="UTC",
-        request_timestamp=datetime.now(timezone.utc),
+        request_timestamp=datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc),
         candidates=[],
     )
 
@@ -542,7 +542,7 @@ async def test_service_rejects_unsupported_operation_or_clear_fields(test_settin
     context = InterpretationContextEnvelope(
         user_text="Delete everything",
         timezone="UTC",
-        request_timestamp=datetime.now(timezone.utc),
+        request_timestamp=datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc),
         candidates=[],
     )
 

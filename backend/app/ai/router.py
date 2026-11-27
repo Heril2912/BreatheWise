@@ -57,6 +57,7 @@ from app.ai.schemas import (
     AssistantNoActionResponse,
     AssistantProposeResponse,
     AssistantQueryResponse,
+    CancelActivityPreview,
     CandidateActivitySummary,
     ClarificationReplyPayload,
     ConversationFocusSelectPayload,
@@ -252,6 +253,9 @@ async def interpret_user_request(
         candidate_versions=retrieval_result.candidate_versions,
         request_date=request_local_date,
         is_capped=retrieval_result.is_capped,
+        user_text=payload.text,
+        timezone=tz_name,
+        current_focus_id=validated_focus.activity_id if validated_focus else None,
     )
 
     # 7. Persist pending proposal or clarification in database
@@ -402,6 +406,18 @@ def get_assistant_workflow(
                 scheduled_end=datetime.fromisoformat(pc["scheduled_end"])
                 if pc.get("scheduled_end")
                 else None,
+                raw_time_expression=active_prop.raw_time_expression,
+                evidence=active_prop.evidence or [],
+            )
+        elif active_prop.operation == "cancel_activity":
+            bs = active_prop.before_state or {}
+            pc = active_prop.proposed_changes or {}
+            op_preview = CancelActivityPreview(
+                target_activity_id=active_prop.target_activity_id,  # type: ignore
+                target_version=active_prop.target_version or 1,
+                activity_title=bs.get("activity_title", "Activity"),
+                previous_status=ActivityStatusEnum(bs.get("previous_status", "planned")),
+                reason=pc.get("reason"),
                 raw_time_expression=active_prop.raw_time_expression,
                 evidence=active_prop.evidence or [],
             )
@@ -668,6 +684,33 @@ async def reply_to_clarification(
             message=interp_envelope.error_message or "AI interpretation failed.",
         )
 
+    bound_candidate_ids: set[uuid.UUID] = set()
+    for cid_str in clar.candidate_activity_ids or []:
+        try:
+            cid = uuid.UUID(str(cid_str))
+        except ValueError:
+            continue
+        bound_candidate_ids.add(cid)
+        if cid not in retrieval_result.candidate_versions:
+            act = db.get(Activity, cid)
+            if (
+                act
+                and act.household_id == household_id
+                and ActivityService.can_view_activity(db, act, actor.id)
+            ):
+                retrieval_result.candidate_versions[cid] = act.version
+                retrieval_result.candidates.append(
+                    CandidateActivitySummary(
+                        id=act.id,
+                        version=act.version,
+                        title=act.title,
+                        status=ActivityStatusEnum(act.status),
+                        scheduled_date=act.scheduled_date,
+                        scheduled_start=act.scheduled_start,
+                        subject_type=SubjectTypeEnum(act.subject_type),
+                    )
+                )
+
     # 7. Validate and build preview
     preview_response = ProposalValidationService.validate_and_build_preview(
         db=db,
@@ -677,6 +720,11 @@ async def reply_to_clarification(
         candidate_versions=retrieval_result.candidate_versions,
         request_date=request_local_date,
         is_capped=retrieval_result.is_capped,
+        user_text=payload.reply_text,
+        timezone=tz_name,
+        bound_candidate_ids=bound_candidate_ids or None,
+        is_clarification_reply=True,
+        current_focus_id=validated_focus.activity_id if validated_focus else None,
     )
 
     # 8. Persist updated proposal or next clarification turn

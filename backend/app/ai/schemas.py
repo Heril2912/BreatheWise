@@ -25,7 +25,7 @@ from app.modules.planner.schemas import (
     SupportedOperationEnum,
 )
 
-INTERPRETATION_SCHEMA_VERSION = "2026-11-26.v5"
+INTERPRETATION_SCHEMA_VERSION = "2026-11-27.v6"
 
 
 class CrudFamilyEnum(str, Enum):
@@ -564,13 +564,26 @@ class ReopenActivityPreview(BaseModel):
     raw_time_expression: str | None = None
 
 
+class CancelActivityPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["cancel_activity"] = "cancel_activity"
+    target_activity_id: uuid.UUID
+    target_version: int
+    activity_title: str
+    previous_status: ActivityStatusEnum
+    reason: str | None = None
+    evidence: list[InterpretationEvidence] = Field(default_factory=list)
+    raw_time_expression: str | None = None
+
+
 ValidatedPreviewOperation = Annotated[
     CreateActivityPreview
     | UpdateActivityPreview
     | ReportProgressPreview
     | CorrectProgressPreview
     | CompleteActivityPreview
-    | ReopenActivityPreview,
+    | ReopenActivityPreview
+    | CancelActivityPreview,
     Field(discriminator="operation"),
 ]
 
