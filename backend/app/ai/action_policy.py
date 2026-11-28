@@ -60,6 +60,7 @@ def evaluate_conversation_action_policy(
     ask_before_saving: bool,
     policy_revision: int,
     expected_policy_revision: int | None = None,
+    require_environmental_review: bool = False,
 ) -> ActionPolicyResult:
     """
     Deterministically maps a backend-validated workflow outcome and current
