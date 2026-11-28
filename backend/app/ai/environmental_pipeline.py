@@ -578,7 +578,7 @@ def classify_environmental_question(text: str) -> EnvironmentalQuestionKind | No
         )
     )
 
-    if has_home and not has_weather and not has_aqi:
+    if has_home and not has_weather:
         return EnvironmentalQuestionKind.HOME_GUIDANCE
     if has_suitability:
         return EnvironmentalQuestionKind.SUITABILITY
@@ -696,7 +696,7 @@ async def answer_environmental_question(
 
     return AssistantEnvironmentalReadResponse(
         question_kind=question_kind,
-        location_label=place.resolved_name if place.status == PlaceResolutionStatus.RESOLVED else None,
+        location_label=getattr(place, "location_label", None) if place.status == PlaceResolutionStatus.RESOLVED else None,
         period_label=now.date().isoformat(),
         weather_summary=weather_summary,
         weather_available=weather_available,
