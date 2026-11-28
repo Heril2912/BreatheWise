@@ -782,6 +782,13 @@ export function AssistantPage({
           </div>
 
           <div className="bw-assistant-top-right">
+            <button
+              type="button"
+              className="bw-assistant-back-btn"
+              onClick={() => onNavigate('/planner')}
+            >
+              Schedule Upcoming
+            </button>
             {!isFixtureMode && (
               <label className="bw-assistant-policy-toggle">
                 <input
