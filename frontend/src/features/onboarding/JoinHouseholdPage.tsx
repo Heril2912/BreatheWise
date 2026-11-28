@@ -91,10 +91,20 @@ export function JoinHouseholdPage({ onNavigate, onJoinedSuccess }: JoinHousehold
     <div className="login-container">
       {/* Brand Panel */}
       <section className="brand-panel" aria-label="BreatheWise Introduction">
+        <div className="brand-media-bg">
+          <img
+            src="/images/hero-home-window.jpg"
+            alt="Warm indoor living room with wide windows looking out into morning natural light"
+          />
+        </div>
+        <div className="brand-media-scrim" />
+
         <header className="brand-top">
-          <div className="brand-logo-lockup">
+          <div className="brand-logo-lockup" onClick={() => onNavigate('/')} role="button" tabIndex={0} style={{ cursor: 'pointer' }} aria-label="BreatheWise Home">
             <svg
               className="brand-icon"
+              width="28"
+              height="28"
               viewBox="0 0 28 28"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
@@ -119,38 +129,14 @@ export function JoinHouseholdPage({ onNavigate, onJoinedSuccess }: JoinHousehold
         </header>
 
         <div className="brand-body">
+          <span className="brand-overline">Join household</span>
           <h1 className="brand-headline">
-            A little planning.
-            <br />
-            A better everyday.
+            Connect to your shared home.
           </h1>
           <p className="brand-supporting">
-            Bring your household’s plans, journeys, and home-air actions together.
+            Inspect the household and role before joining. Your private calendar entries and commutes remain yours alone.
           </p>
         </div>
-
-        <svg
-          className="brand-art"
-          viewBox="0 0 200 200"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          aria-hidden="true"
-        >
-          <path
-            d="M20 160C60 160 80 120 100 80C120 40 160 40 180 50"
-            stroke="currentColor"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-          <path
-            d="M30 180C70 180 95 140 115 100C135 60 165 70 190 75"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          <circle cx="100" cy="80" r="4" fill="currentColor" />
-          <circle cx="140" cy="50" r="3" fill="currentColor" />
-        </svg>
 
         <footer className="brand-footer">
           <span>Healthy households in changing air.</span>
@@ -160,9 +146,23 @@ export function JoinHouseholdPage({ onNavigate, onJoinedSuccess }: JoinHousehold
       {/* Main Content Area */}
       <main className="form-panel">
         <div className="form-content">
-          <div className="form-header">
-            <h2 className="form-title">Join your household</h2>
-            <p className="form-subtitle">
+          {/* Photo banner on top */}
+          <div className="onboarding-photo-banner">
+            <img
+              src="/images/hero-family-walk.jpg"
+              alt=""
+              aria-hidden="true"
+              className="onboarding-banner-img"
+            />
+            <div className="onboarding-banner-scrim" />
+            <div className="onboarding-banner-content">
+              <span className="onboarding-banner-tag">Invitation</span>
+              <h2 className="onboarding-banner-title">Join your household</h2>
+            </div>
+          </div>
+
+          <div className="form-header" style={{ marginBottom: '1.25rem' }}>
+            <p className="form-subtitle" style={{ margin: 0 }}>
               Enter the invitation code provided by your household administrator.
             </p>
           </div>
@@ -214,7 +214,7 @@ export function JoinHouseholdPage({ onNavigate, onJoinedSuccess }: JoinHousehold
                 </div>
                 <div
                   id="token-hint"
-                  style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)', marginTop: '0.25rem' }}
+                  style={{ fontSize: '0.75rem', color: 'var(--bw-color-text-muted, #9AA7A0)', marginTop: '0.25rem' }}
                 >
                   Tokens are single-use credentials created by an active household administrator.
                 </div>
@@ -245,62 +245,38 @@ export function JoinHouseholdPage({ onNavigate, onJoinedSuccess }: JoinHousehold
               </div>
             </form>
           ) : (
-            <div className="invitation-review-card" style={{ marginTop: '1rem' }}>
-              <div
-                style={{
-                  border: '1px solid var(--color-warm-border)',
-                  borderRadius: '8px',
-                  padding: '1.25rem',
-                  backgroundColor: 'var(--color-warm-surface)',
-                  marginBottom: '1.25rem',
-                }}
-              >
-                <h3
-                  style={{
-                    margin: '0 0 0.5rem 0',
-                    fontSize: '1.125rem',
-                    color: 'var(--color-ink-primary)',
-                  }}
-                >
-                  {reviewedData.household_name}
-                </h3>
-                <div style={{ fontSize: '0.875rem', color: 'var(--color-ink-secondary)', marginBottom: '0.5rem' }}>
-                  Offered role:{' '}
-                  <span
-                    style={{
-                      fontWeight: 600,
-                      textTransform: 'capitalize',
-                      color: 'var(--color-ink-primary)',
-                    }}
-                  >
-                    {reviewedData.role_offered}
-                  </span>
-                </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
-                  Expires: {new Date(reviewedData.expires_at).toLocaleDateString()}
-                </div>
+            <div className="invitation-preview-panel" style={{ marginTop: '1rem' }}>
+              <div className="invitation-preview-header">Invitation details</div>
+              <div className="invitation-household-name">{reviewedData.household_name}</div>
+              <div className="invitation-meta-row">
+                <span>Role granted:</span>
+                <strong style={{ color: '#ECF2EE' }}>
+                  {reviewedData.role_offered === 'member' ? 'Adult Member' : 'Administrator'}
+                </strong>
               </div>
-
-              <div style={{ display: 'flex', gap: '0.75rem', flexDirection: 'column' }}>
+              <div className="invitation-sharing-note">
+                Joining gives you access to the shared household dashboard. Your personal schedules, routes, and health details are never exposed to other members without explicit sharing permissions.
+              </div>
+              <div className="invitation-button-row">
                 <button
                   type="button"
-                  className="submit-btn"
+                  className="action-btn primary-btn"
                   onClick={handleAccept}
                   disabled={isSubmitting}
+                  style={{ flex: 1 }}
                 >
-                  {isSubmitting ? 'Joining...' : `Join ${reviewedData.household_name}`}
+                  {isSubmitting ? 'Joining...' : 'Confirm & Join'}
                 </button>
                 <button
                   type="button"
-                  className="inline-action-btn"
+                  className="action-btn secondary-btn"
                   onClick={() => {
                     setReviewedData(null)
                     setActiveToken('')
-                    setStatusMessage(null)
                   }}
                   disabled={isSubmitting}
                 >
-                  Cancel / Enter different code
+                  Cancel
                 </button>
               </div>
             </div>

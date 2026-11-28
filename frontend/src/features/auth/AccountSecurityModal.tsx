@@ -141,18 +141,20 @@ export function AccountSecurityModal({
       <div
         ref={modalRef}
         style={{
-          backgroundColor: '#fff',
-          borderRadius: '8px',
+          backgroundColor: 'var(--bw-color-surface, #24262A)',
+          border: '1px solid var(--bw-color-border, #3A3D43)',
+          borderRadius: '12px',
           width: '100%',
           maxWidth: '540px',
           maxHeight: '90vh',
           overflowY: 'auto',
-          boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)',
-          padding: '1.5rem',
+          boxShadow: '0 20px 40px rgba(0, 0, 0, 0.6)',
+          padding: '1.75rem',
+          color: 'var(--bw-color-text, #F2F4F1)',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-          <h2 id="security-modal-title" style={{ fontSize: '1.25rem', fontWeight: 600, margin: 0, color: 'var(--color-ink-primary)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
+          <h2 id="security-modal-title" style={{ fontSize: '1.25rem', fontWeight: 500, margin: 0, color: '#ECF2EE', fontFamily: 'var(--bw-font-sans)' }}>
             Account Security
           </h2>
           <button
@@ -164,7 +166,7 @@ export function AccountSecurityModal({
               border: 'none',
               fontSize: '1.25rem',
               cursor: 'pointer',
-              color: 'var(--color-ink-muted)',
+              color: 'var(--bw-color-text-muted, #9AA7A0)',
             }}
           >
             ✕
@@ -172,7 +174,7 @@ export function AccountSecurityModal({
         </div>
 
         {/* Tab navigation */}
-        <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '1px solid var(--color-warm-border)', marginBottom: '1.25rem' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '1px solid var(--bw-color-border, #3A3D43)', marginBottom: '1.25rem' }}>
           <button
             type="button"
             onClick={() => setActiveTab('password')}
@@ -180,11 +182,12 @@ export function AccountSecurityModal({
               padding: '0.5rem 0.75rem',
               background: 'none',
               border: 'none',
-              borderBottom: activeTab === 'password' ? '2px solid var(--color-primary)' : '2px solid transparent',
-              color: activeTab === 'password' ? 'var(--color-primary)' : 'var(--color-ink-muted)',
+              borderBottom: activeTab === 'password' ? '2px solid var(--bw-color-primary, #FFC928)' : '2px solid transparent',
+              color: activeTab === 'password' ? 'var(--bw-color-primary, #FFC928)' : 'var(--bw-color-text-muted, #B4B8B2)',
               fontWeight: 500,
               fontSize: '0.875rem',
               cursor: 'pointer',
+              fontFamily: 'inherit',
             }}
           >
             Change password
@@ -196,11 +199,12 @@ export function AccountSecurityModal({
               padding: '0.5rem 0.75rem',
               background: 'none',
               border: 'none',
-              borderBottom: activeTab === 'codes' ? '2px solid var(--color-primary)' : '2px solid transparent',
-              color: activeTab === 'codes' ? 'var(--color-primary)' : 'var(--color-ink-muted)',
+              borderBottom: activeTab === 'codes' ? '2px solid var(--bw-color-primary, #FFC928)' : '2px solid transparent',
+              color: activeTab === 'codes' ? 'var(--bw-color-primary, #FFC928)' : 'var(--bw-color-text-muted, #B4B8B2)',
               fontWeight: 500,
               fontSize: '0.875rem',
               cursor: 'pointer',
+              fontFamily: 'inherit',
             }}
           >
             Recovery codes
@@ -212,11 +216,12 @@ export function AccountSecurityModal({
               padding: '0.5rem 0.75rem',
               background: 'none',
               border: 'none',
-              borderBottom: activeTab === 'logoutAll' ? '2px solid var(--color-primary)' : '2px solid transparent',
-              color: activeTab === 'logoutAll' ? 'var(--color-primary)' : 'var(--color-ink-muted)',
+              borderBottom: activeTab === 'logoutAll' ? '2px solid var(--bw-color-primary, #FFC928)' : '2px solid transparent',
+              color: activeTab === 'logoutAll' ? 'var(--bw-color-primary, #FFC928)' : 'var(--bw-color-text-muted, #B4B8B2)',
               fontWeight: 500,
               fontSize: '0.875rem',
               cursor: 'pointer',
+              fontFamily: 'inherit',
             }}
           >
             Active sessions
@@ -227,12 +232,12 @@ export function AccountSecurityModal({
         {activeTab === 'password' && (
           <form onSubmit={handlePasswordChange}>
             {pwStatus && (
-              <div style={{ padding: '0.75rem', backgroundColor: '#ecfdf5', color: '#065f46', borderRadius: '6px', fontSize: '0.8125rem', marginBottom: '1rem' }}>
+              <div style={{ padding: '0.75rem 1rem', backgroundColor: 'rgba(255, 201, 40, 0.1)', color: 'var(--bw-color-primary, #FFC928)', border: '1px solid rgba(255, 201, 40, 0.3)', borderRadius: '8px', fontSize: '0.8125rem', marginBottom: '1rem' }}>
                 {pwStatus}
               </div>
             )}
             {pwError && (
-              <div style={{ padding: '0.75rem', backgroundColor: '#fef2f2', color: '#991b1b', borderRadius: '6px', fontSize: '0.8125rem', marginBottom: '1rem' }}>
+              <div style={{ padding: '0.75rem 1rem', backgroundColor: 'rgba(255, 138, 138, 0.1)', color: 'var(--bw-color-error, #FF8A8A)', border: '1px solid rgba(255, 138, 138, 0.3)', borderRadius: '8px', fontSize: '0.8125rem', marginBottom: '1rem' }}>
                 {pwError}
               </div>
             )}
@@ -259,7 +264,7 @@ export function AccountSecurityModal({
                 onChange={(e) => setNewPw(e.target.value)}
                 autoComplete="new-password"
               />
-              <div style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)', marginTop: '0.25rem' }}>
+              <div style={{ fontSize: '0.75rem', color: 'var(--bw-color-text-muted, #9AA7A0)', marginTop: '0.25rem' }}>
                 {PASSWORD_POLICY.description}
               </div>
             </div>
@@ -287,7 +292,7 @@ export function AccountSecurityModal({
           <div>
             {newCodes ? (
               <div>
-                <p style={{ fontSize: '0.875rem', color: 'var(--color-ink-secondary)', marginBottom: '1rem' }}>
+                <p style={{ fontSize: '0.875rem', color: 'var(--bw-color-text-muted, #9AA7A0)', marginBottom: '1rem' }}>
                   Your new recovery codes have been generated. Previous recovery codes are now invalidated.
                 </p>
                 <RecoveryCodeCard codes={newCodes} />
@@ -302,12 +307,12 @@ export function AccountSecurityModal({
               </div>
             ) : (
               <form onSubmit={handleRegenerateCodes}>
-                <p style={{ fontSize: '0.875rem', color: 'var(--color-ink-secondary)', marginBottom: '1rem', lineHeight: 1.5 }}>
+                <p style={{ fontSize: '0.875rem', color: 'var(--bw-color-text-muted, #9AA7A0)', marginBottom: '1rem', lineHeight: 1.5 }}>
                   Regenerating recovery codes invalidates all previously issued codes. You will receive 10 new single-use codes.
                 </p>
 
                 {regenError && (
-                  <div style={{ padding: '0.75rem', backgroundColor: '#fef2f2', color: '#991b1b', borderRadius: '6px', fontSize: '0.8125rem', marginBottom: '1rem' }}>
+                  <div style={{ padding: '0.75rem 1rem', backgroundColor: 'rgba(255, 138, 138, 0.1)', color: 'var(--bw-color-error, #FF8A8A)', border: '1px solid rgba(255, 138, 138, 0.3)', borderRadius: '8px', fontSize: '0.8125rem', marginBottom: '1rem' }}>
                     {regenError}
                   </div>
                 )}
@@ -335,12 +340,12 @@ export function AccountSecurityModal({
         {/* Tab 3: Sign Out All Devices */}
         {activeTab === 'logoutAll' && (
           <form onSubmit={handleLogoutAll}>
-            <p style={{ fontSize: '0.875rem', color: 'var(--color-ink-secondary)', marginBottom: '1rem', lineHeight: 1.5 }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--bw-color-text-muted, #9AA7A0)', marginBottom: '1rem', lineHeight: 1.5 }}>
               Sign out of all active sessions across all devices and browsers. You will need to sign in again.
             </p>
 
             {logoutAllError && (
-              <div style={{ padding: '0.75rem', backgroundColor: '#fef2f2', color: '#991b1b', borderRadius: '6px', fontSize: '0.8125rem', marginBottom: '1rem' }}>
+              <div style={{ padding: '0.75rem 1rem', backgroundColor: 'rgba(255, 138, 138, 0.1)', color: 'var(--bw-color-error, #FF8A8A)', border: '1px solid rgba(255, 138, 138, 0.3)', borderRadius: '8px', fontSize: '0.8125rem', marginBottom: '1rem' }}>
                 {logoutAllError}
               </div>
             )}
@@ -361,7 +366,7 @@ export function AccountSecurityModal({
               type="submit"
               className="submit-btn"
               disabled={isLoggingOutAll}
-              style={{ backgroundColor: '#dc2626' }}
+              style={{ backgroundColor: 'var(--bw-color-error, #FF8A8A)', color: '#1C1D20' }}
             >
               {isLoggingOutAll ? 'Signing out...' : 'Sign out of all devices'}
             </button>

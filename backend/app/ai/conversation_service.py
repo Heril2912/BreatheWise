@@ -62,6 +62,7 @@ class ConversationService:
         actor_id: uuid.UUID,
         timezone: str = "UTC",
         now: datetime | None = None,
+        ask_before_saving: bool | None = None,
     ) -> Conversation:
         """
         Retrieves the active conversation for (actor_id, household_id) or creates a fresh one.
@@ -96,6 +97,7 @@ class ConversationService:
             actor_user_id=actor_id,
             status=ConversationState.ACTIVE.value,
             revision=1,
+            ask_before_saving=bool(ask_before_saving) if ask_before_saving is not None else False,
             timezone=timezone,
             last_interaction_at=current_time,
             expires_at=expires_at,
@@ -492,6 +494,7 @@ class ConversationService:
         actor_id: uuid.UUID,
         timezone: str = "UTC",
         resume_existing: bool = True,
+        ask_before_saving: bool | None = None,
         now: datetime | None = None,
     ) -> ConversationSessionOut:
         """
@@ -521,6 +524,7 @@ class ConversationService:
             actor_id=actor_id,
             timezone=timezone,
             now=current_time,
+            ask_before_saving=ask_before_saving,
         )
         return cls.to_session_out(conv)
 

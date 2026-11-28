@@ -124,14 +124,16 @@ export function HouseholdPrivacyModal({
     >
       <div
         style={{
-          backgroundColor: 'var(--color-warm-surface)',
-          borderRadius: '8px',
+          backgroundColor: 'var(--bw-color-surface, #24262A)',
+          border: '1px solid var(--bw-color-border, #3A3D43)',
+          borderRadius: '12px',
           maxWidth: '520px',
           width: '100%',
           maxHeight: '90vh',
           overflowY: 'auto',
-          padding: '1.5rem',
-          boxShadow: '0 10px 25px rgba(0, 0, 0, 0.1)',
+          padding: '1.75rem',
+          boxShadow: '0 20px 40px rgba(0, 0, 0, 0.6)',
+          color: 'var(--bw-color-text, #F2F4F1)',
         }}
       >
         <div
@@ -139,7 +141,7 @@ export function HouseholdPrivacyModal({
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'flex-start',
-            marginBottom: '1rem',
+            marginBottom: '1.25rem',
           }}
         >
           <div>
@@ -148,12 +150,14 @@ export function HouseholdPrivacyModal({
               style={{
                 margin: 0,
                 fontSize: '1.25rem',
-                color: 'var(--color-ink-primary)',
+                fontWeight: 500,
+                color: '#F2F4F1',
+                fontFamily: 'var(--bw-font-sans)',
               }}
             >
               Household privacy preferences
             </h2>
-            <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.8125rem', color: 'var(--color-ink-secondary)' }}>
+            <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.8125rem', color: 'var(--bw-color-text-muted, #B4B8B2)' }}>
               Saved defaults for {householdName}. Administrators cannot alter your personal choices.
             </p>
           </div>
@@ -178,7 +182,7 @@ export function HouseholdPrivacyModal({
         )}
 
         {isLoading ? (
-          <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--color-ink-muted)' }}>
+          <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--bw-color-text-muted, #B4B8B2)' }}>
             Loading your privacy preferences...
           </p>
         ) : (
@@ -190,7 +194,7 @@ export function HouseholdPrivacyModal({
                   display: 'block',
                   fontWeight: 600,
                   fontSize: '0.875rem',
-                  color: 'var(--color-ink-primary)',
+                  color: 'var(--bw-color-text, #F2F4F1)',
                   marginBottom: '0.375rem',
                 }}
               >
@@ -200,7 +204,7 @@ export function HouseholdPrivacyModal({
                 style={{
                   margin: '0 0 0.5rem 0',
                   fontSize: '0.75rem',
-                  color: 'var(--color-ink-muted)',
+                  color: 'var(--bw-color-text-muted, #B4B8B2)',
                   lineHeight: 1.4,
                 }}
               >
@@ -255,11 +259,11 @@ export function HouseholdPrivacyModal({
                   style={{
                     marginTop: '0.75rem',
                     padding: '0.75rem',
-                    backgroundColor: 'var(--color-warm-muted)',
+                    backgroundColor: 'var(--bw-color-raised, #2C2F34)',
                     borderRadius: '6px',
                   }}
                 >
-                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-ink-secondary)' }}>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--bw-color-text-muted, #B4B8B2)' }}>
                     Choose adult members:
                   </span>
                   {otherMembers.length > 0 ? (
@@ -280,7 +284,7 @@ export function HouseholdPrivacyModal({
                       ))}
                     </div>
                   ) : (
-                    <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+                    <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.75rem', color: 'var(--bw-color-text-muted, #B4B8B2)' }}>
                       No other active adult members currently belong to this household.
                     </p>
                   )}
@@ -292,7 +296,7 @@ export function HouseholdPrivacyModal({
             <div
               style={{
                 marginBottom: '1.25rem',
-                borderTop: '1px solid var(--color-warm-border)',
+                borderTop: '1px solid var(--bw-color-border, #3A3D43)',
                 paddingTop: '1rem',
               }}
             >
@@ -313,14 +317,14 @@ export function HouseholdPrivacyModal({
                   style={{ marginTop: '0.2rem' }}
                 />
                 <div>
-                  <span style={{ fontWeight: 600, color: 'var(--color-ink-primary)' }}>
+                  <span style={{ fontWeight: 600, color: 'var(--bw-color-text, #F2F4F1)' }}>
                     Allow future journey matching (Off by default)
                   </span>
                   <p
                     style={{
                       margin: '0.25rem 0 0 0',
                       fontSize: '0.75rem',
-                      color: 'var(--color-ink-muted)',
+                      color: 'var(--bw-color-text-muted, #B4B8B2)',
                       lineHeight: 1.4,
                     }}
                   >
@@ -335,7 +339,7 @@ export function HouseholdPrivacyModal({
             <div
               style={{
                 marginBottom: '1.5rem',
-                borderTop: '1px solid var(--color-warm-border)',
+                borderTop: '1px solid var(--bw-color-border, #3A3D43)',
                 paddingTop: '1rem',
               }}
             >
@@ -356,14 +360,14 @@ export function HouseholdPrivacyModal({
                   style={{ marginTop: '0.2rem' }}
                 />
                 <div>
-                  <span style={{ fontWeight: 600, color: 'var(--color-ink-primary)' }}>
+                  <span style={{ fontWeight: 600, color: 'var(--bw-color-text, #F2F4F1)' }}>
                     Allow busy-time calendar use for scheduling (Off by default)
                   </span>
                   <p
                     style={{
                       margin: '0.25rem 0 0 0',
                       fontSize: '0.75rem',
-                      color: 'var(--color-ink-muted)',
+                      color: 'var(--bw-color-text-muted, #B4B8B2)',
                       lineHeight: 1.4,
                     }}
                   >

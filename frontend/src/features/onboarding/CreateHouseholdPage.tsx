@@ -86,10 +86,20 @@ export function CreateHouseholdPage({
     <div className="login-container">
       {/* Brand Panel */}
       <section className="brand-panel" aria-label="BreatheWise Introduction">
+        <div className="brand-media-bg">
+          <img
+            src="/images/hero-home-window.jpg"
+            alt="Warm indoor living room with wide windows looking out into morning natural light"
+          />
+        </div>
+        <div className="brand-media-scrim" />
+
         <header className="brand-top">
-          <div className="brand-logo-lockup">
+          <div className="brand-logo-lockup" onClick={() => onNavigate('/')} role="button" tabIndex={0} style={{ cursor: 'pointer' }} aria-label="BreatheWise Home">
             <svg
               className="brand-icon"
+              width="28"
+              height="28"
               viewBox="0 0 28 28"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
@@ -114,38 +124,14 @@ export function CreateHouseholdPage({
         </header>
 
         <div className="brand-body">
+          <span className="brand-overline">Create household</span>
           <h1 className="brand-headline">
-            A little planning.
-            <br />
-            A better everyday.
+            Start your family’s space.
           </h1>
           <p className="brand-supporting">
-            Bring your household’s plans, journeys, and home-air actions together.
+            Each adult member controls their own account, private routes, and sharing preferences.
           </p>
         </div>
-
-        <svg
-          className="brand-art"
-          viewBox="0 0 200 200"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          aria-hidden="true"
-        >
-          <path
-            d="M20 160C60 160 80 120 100 80C120 40 160 40 180 50"
-            stroke="currentColor"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-          <path
-            d="M30 180C70 180 95 140 115 100C135 60 165 70 190 75"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          <circle cx="100" cy="80" r="4" fill="currentColor" />
-          <circle cx="140" cy="50" r="3" fill="currentColor" />
-        </svg>
 
         <footer className="brand-footer">
           <span>Healthy households in changing air.</span>
@@ -155,24 +141,33 @@ export function CreateHouseholdPage({
       {/* Main Content Area */}
       <main className="form-panel">
         <div className="form-content">
-          <div className="form-header">
-            <h2 className="form-title">Create your household</h2>
-            <p className="form-subtitle">
+          {/* Photo banner on top */}
+          <div className="onboarding-photo-banner">
+            <img
+              src="/images/hero-forest-light.jpg"
+              alt=""
+              aria-hidden="true"
+              className="onboarding-banner-img"
+            />
+            <div className="onboarding-banner-scrim" />
+            <div className="onboarding-banner-content">
+              <span className="onboarding-banner-tag">Step 1</span>
+              <h2 className="onboarding-banner-title">Create your household</h2>
+            </div>
+          </div>
+
+          <div className="form-header" style={{ marginBottom: '1.25rem' }}>
+            <p className="form-subtitle" style={{ margin: 0 }}>
               You’ll manage household membership. Each adult controls their private information.
             </p>
           </div>
 
           {serverError && (
             <div
-              className="status-banner status-banner-notice"
+              className="status-banner status-banner-error"
               role="alert"
               aria-live="polite"
-              style={{
-                backgroundColor: '#fef2f2',
-                borderColor: '#fca5a5',
-                color: '#991b1b',
-                marginBottom: '1rem',
-              }}
+              style={{ marginBottom: '1rem' }}
             >
               <span>{serverError}</span>
             </div>
@@ -207,7 +202,7 @@ export function CreateHouseholdPage({
                 id="household-name-hint"
                 style={{
                   fontSize: '0.75rem',
-                  color: 'var(--color-ink-muted)',
+                  color: 'var(--bw-color-text-muted, #9AA7A0)',
                   marginTop: '0.25rem',
                 }}
               >
@@ -253,7 +248,7 @@ export function CreateHouseholdPage({
                 id="timezone-hint"
                 style={{
                   fontSize: '0.75rem',
-                  color: 'var(--color-ink-muted)',
+                  color: 'var(--bw-color-text-muted, #9AA7A0)',
                   marginTop: '0.25rem',
                 }}
               >

@@ -48,6 +48,8 @@ export interface ConversationMessageItem {
   text: string
   provenance?: 'voice' | 'typed'
   resultKind?: ConversationTurnResultKind
+  workflowId?: string | null
+  workflowRevision?: number | null
   proposalId?: string | null
   appliedActivityId?: string | null
   applyResult?: ProposalApplyResponse | null
@@ -78,6 +80,8 @@ export interface PendingTurnRecovery {
 
 export interface UseConversationCoordinatorOptions {
   householdId: string
+  userId?: string
+  householdTimezone?: string
   onActivityApplied?: () => void | Promise<void>
   onResponseReady?: (event: ConversationResponseEvent) => void
 }
@@ -103,6 +107,7 @@ export interface UseConversationCoordinatorReturn {
   isSpeakerMuted: boolean
   speechError: string | null
   activeCaption: ActiveSpeechCaption | null
+  preferredAskBeforeSaving: boolean
   startConversation: () => Promise<void>
   endConversation: () => Promise<void>
   pauseMicrophone: () => void
@@ -125,13 +130,45 @@ const END_CONVERSATION_RE =
   /^(end the conversation|end conversation|stop listening|goodbye|bye)\.?$/i
 const BARE_STOP_RE = /^stop\.?$/i
 
+function getConsentStorageKey(userId: string | undefined, householdId: string): string {
+  return `bw_ask_before_saving:${userId || householdId || 'default'}`
+}
+
+function readStoredAskBeforeSaving(userId: string | undefined, householdId: string): boolean {
+  try {
+    const raw = window.localStorage.getItem(getConsentStorageKey(userId, householdId))
+    if (raw === 'false') return false
+    if (raw === 'true') return true
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+  return true
+}
+
+function writeStoredAskBeforeSaving(
+  userId: string | undefined,
+  householdId: string,
+  val: boolean
+): void {
+  try {
+    window.localStorage.setItem(getConsentStorageKey(userId, householdId), val ? 'true' : 'false')
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export function useConversationCoordinator({
   householdId,
+  userId,
+  householdTimezone,
   onActivityApplied,
   onResponseReady,
 }: UseConversationCoordinatorOptions): UseConversationCoordinatorReturn {
   const [coordState, setCoordState] = useState<CoordinatorState>('idle')
   const [session, setSession] = useState<ConversationSessionOut | null>(null)
+  const [preferredAskBeforeSaving, setPreferredAskBeforeSaving] = useState<boolean>(() =>
+    readStoredAskBeforeSaving(userId, householdId)
+  )
   const [messages, setMessages] = useState<ConversationMessageItem[]>([])
   const [error, setError] = useState<string | null>(null)
   const [pendingRecovery, setPendingRecovery] =
@@ -151,6 +188,8 @@ export function useConversationCoordinator({
     householdId,
     isRecording: false,
   })
+  const speechPlayerRef = useRef(speechPlayer)
+  speechPlayerRef.current = speechPlayer
 
   const updateSession = useCallback((next: ConversationSessionOut | null) => {
     sessionRef.current = next
@@ -160,10 +199,15 @@ export function useConversationCoordinator({
   }, [])
 
   const executeTurn = useCallback(
-    async (turnId: string, text: string, expectedRevision: number, gen: number) => {
+    async (
+      turnId: string,
+      text: string,
+      expectedRevision: number,
+      gen: number
+    ): Promise<boolean> => {
       const activeSession = sessionRef.current
       if (!activeSession || generationRef.current !== gen || inFlightTurnRef.current) {
-        return
+        return false
       }
 
       inFlightTurnRef.current = true
@@ -181,11 +225,12 @@ export function useConversationCoordinator({
             text,
             turn_id: turnId,
             expected_revision: expectedRevision,
+            timezone: householdTimezone,
           },
           ctrl.signal
         )
 
-        if (generationRef.current !== gen || !mountedRef.current) return
+        if (generationRef.current !== gen || !mountedRef.current) return false
 
         // Update authoritative session revision/preference
         updateSession({
@@ -202,6 +247,8 @@ export function useConversationCoordinator({
             role: 'assistant',
             text: resp.display_text,
             resultKind: resp.result_kind,
+            workflowId: resp.workflow_id,
+            workflowRevision: resp.workflow_revision,
             proposalId: resp.proposal_id,
             appliedActivityId: resp.applied_activity_id,
             applyResult: resp.apply_result,
@@ -231,8 +278,9 @@ export function useConversationCoordinator({
         onResponseReady?.(responseEvent)
 
         // Automatically synthesize & speak if not muted and not already delivered
+        const activeSpeechPlayer = speechPlayerRef.current
         if (
-          !speechPlayer.isMuted &&
+          !activeSpeechPlayer.isMuted &&
           responseEvent.speakableText.trim() &&
           !deliveredResponseIdsRef.current.has(responseEvent.responseId)
         ) {
@@ -240,7 +288,7 @@ export function useConversationCoordinator({
           // Acquire speech suspension BEFORE releasing processing so mic never restarts in between
           suspensionOwnersRef.current.add('speech')
           setCoordState('paused')
-          void speechPlayer.play(
+          void activeSpeechPlayer.play(
             {
               text: responseEvent.speakableText,
               voice: 'af_heart',
@@ -254,9 +302,10 @@ export function useConversationCoordinator({
         } else {
           setCoordState('paused')
         }
+        return true
       } catch (err) {
-        if (generationRef.current !== gen || !mountedRef.current) return
-        if (err instanceof DOMException && err.name === 'AbortError') return
+        if (generationRef.current !== gen || !mountedRef.current) return false
+        if (err instanceof DOMException && err.name === 'AbortError') return false
 
         const msg =
           err instanceof Error
@@ -265,6 +314,7 @@ export function useConversationCoordinator({
         setError(msg)
         setPendingRecovery({ turnId, text, expectedRevision })
         setCoordState('recovering')
+        return false
       } finally {
         inFlightTurnRef.current = false
         if (abortCtrlRef.current === ctrl) {
@@ -377,11 +427,16 @@ export function useConversationCoordinator({
     suspensionOwnersRef.current.clear()
 
     try {
+      const desiredAsk = readStoredAskBeforeSaving(userId, householdId)
       const sess = await startOrResumeConversationSession(householdId, {
+        timezone: householdTimezone,
         resume_existing: true,
+        ask_before_saving: desiredAsk,
       })
       if (generationRef.current !== gen || !mountedRef.current) return
       updateSession(sess)
+      setPreferredAskBeforeSaving(sess.ask_before_saving)
+      writeStoredAskBeforeSaving(userId, householdId, sess.ask_before_saving)
 
       const micStarted = await capture.startListening()
       if (generationRef.current !== gen || !mountedRef.current) return
@@ -396,7 +451,7 @@ export function useConversationCoordinator({
       setError(msg)
       setCoordState('error')
     }
-  }, [capture, householdId, updateSession])
+  }, [capture, householdId, householdTimezone, updateSession])
 
   const endConversation = useCallback(async () => {
     generationRef.current += 1
@@ -461,18 +516,23 @@ export function useConversationCoordinator({
         )
         if (generationRef.current !== gen || !mountedRef.current) return
         updateSession(updated)
+        setPreferredAskBeforeSaving(updated.ask_before_saving)
+        writeStoredAskBeforeSaving(userId, householdId, updated.ask_before_saving)
         setCoordState(
           suspensionOwnersRef.current.size === 0 ? 'listening' : 'paused'
         )
       } catch (err) {
         if (generationRef.current !== gen || !mountedRef.current) return
+        setPreferredAskBeforeSaving(activeSession.ask_before_saving)
         setError(
           err instanceof Error ? err.message : 'Failed to update confirmation preference.'
         )
-        setCoordState('recovering')
+        setCoordState(
+          suspensionOwnersRef.current.size === 0 ? 'listening' : 'paused'
+        )
       }
     },
-    [householdId, updateSession]
+    [householdId, updateSession, userId]
   )
 
   const retryPendingTurn = useCallback(async () => {
@@ -598,11 +658,16 @@ export function useConversationCoordinator({
         setCoordState('starting')
         setError(null)
         try {
+          const desiredAsk = readStoredAskBeforeSaving(userId, householdId)
           activeSession = await startOrResumeConversationSession(householdId, {
+            timezone: householdTimezone,
             resume_existing: true,
+            ask_before_saving: desiredAsk,
           })
           if (generationRef.current !== gen || !mountedRef.current) return false
           updateSession(activeSession)
+          setPreferredAskBeforeSaving(activeSession.ask_before_saving)
+          writeStoredAskBeforeSaving(userId, householdId, activeSession.ask_before_saving)
         } catch (err) {
           if (mountedRef.current) {
             setError(
@@ -629,10 +694,9 @@ export function useConversationCoordinator({
           timestamp: new Date().toISOString(),
         },
       ])
-      await executeTurn(turnId, text, activeSession.revision, gen)
-      return !pendingRecovery
+      return executeTurn(turnId, text, activeSession.revision, gen)
     },
-    [executeTurn, householdId, pendingRecovery, updateSession]
+    [executeTurn, householdId, householdTimezone, updateSession]
   )
 
   const activeCaption: ActiveSpeechCaption | null =
@@ -677,6 +741,7 @@ export function useConversationCoordinator({
     isSpeakerMuted: speechPlayer.isMuted,
     speechError: speechPlayer.error,
     activeCaption,
+    preferredAskBeforeSaving,
     startConversation,
     endConversation,
     pauseMicrophone,

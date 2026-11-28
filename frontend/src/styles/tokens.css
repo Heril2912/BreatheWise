@@ -1,48 +1,111 @@
+/* ==========================================================================
+   BreatheWise Design System Tokens — Step 2F-09 (Graphite, Cloud White & Sunshine Yellow)
+   Deep Graphite #1C1D20, Cloud White #F2F4F1, Sunshine Yellow #FFC928 (accent only).
+   JetBrains Mono for overlines/labels/numbers/chips, Inter for headings & body.
+   WCAG AA Contrast Compliant.
+   ========================================================================== */
+
+/* Self-hosted fonts via @fontsource */
+@import '@fontsource/inter/300.css';
+@import '@fontsource/inter/400.css';
+@import '@fontsource/inter/500.css';
+@import '@fontsource/inter/600.css';
+@import '@fontsource/jetbrains-mono/400.css';
+@import '@fontsource/jetbrains-mono/500.css';
+
 :root {
-  /* Restrained Forest & Warm Neutral Palette */
-  --color-forest-900: #0f241d;
-  --color-forest-800: #163329;
-  --color-forest-700: #1f4538;
-  --color-forest-600: #295747;
-  --color-forest-500: #356e5a;
-  --color-forest-100: #e2ede8;
-  --color-forest-50:  #f0f6f3;
+  /* ------------------------------------------------------------------------
+     Graphite & Cloud White Palette
+     ------------------------------------------------------------------------ */
+  /* Surfaces & Canvas */
+  --bw-color-bg: #1C1D20;              /* Deep graphite background */
+  --bw-color-surface: #24262A;         /* Dark surface / card background */
+  --bw-color-surface-raised: #2C2F34;  /* Raised surface / soft bands */
+  --bw-color-band: #2C2F34;            /* Soft band in dark theme */
+  --bw-color-nav-bg: rgba(28, 29, 32, 0.88);
+  --bw-color-footer-bg: #151618;       /* Deepest graphite footer */
+  --bw-color-footer-text: #F2F4F1;     /* High contrast text */
+  --bw-color-footer-muted: #B4B8B2;    /* Muted text */
 
-  --color-warm-canvas: #faf8f5;
-  --color-warm-surface: #ffffff;
-  --color-warm-muted: #f3efe9;
-  --color-warm-border: #e6e0d6;
-  --color-warm-border-hover: #c9c2b5;
+  /* Text Colors */
+  --bw-color-text: #F2F4F1;            /* Main soft cloud white text (15.2:1 on #1C1D20, 13.7:1 on #24262A, 12.1:1 on #2C2F34) */
+  --bw-color-text-muted: #B4B8B2;      /* Muted text (8.4:1 on #1C1D20, 7.5:1 on #24262A, 6.7:1 on #2C2F34) */
+  --bw-color-text-subtle: #A2A6A0;     /* Subtle secondary text (6.8:1 on #1C1D20, 6.1:1 on #24262A, 5.4:1 on #2C2F34) */
+  --bw-color-text-inverse: #1C1D20;    /* Dark graphite text on yellow button / cloud white surfaces */
 
-  --color-ink-primary: #1b2621;
-  --color-ink-secondary: #4a5c53;
-  --color-ink-muted: #73857b;
-  --color-ink-inverse: #f7faf8;
+  /* Light Sections (Cloud White Band) */
+  --bw-color-light-bg: #F2F4F1;        /* Cloud white background band */
+  --bw-color-light-text: #1C1D20;      /* Dark graphite text (15.2:1 contrast) */
+  --bw-color-light-muted: #52555A;     /* Dark muted text (6.8:1 contrast on #F2F4F1) */
+  --bw-color-light-border: #D4D7D2;    /* Soft grey border for light band */
 
-  --color-error-text: #b91c1c;
-  --color-error-bg: #fef2f2;
-  --color-error-border: #fecaca;
+  /* Borders & Hairlines */
+  --bw-color-border: #3A3D43;
+  --bw-color-border-hover: #4F535B;
+  --bw-border: 1px solid var(--bw-color-border);
 
-  --color-info-text: #164e63;
-  --color-info-bg: #ecfeff;
-  --color-info-border: #a5f3fc;
+  /* Accent: Sunshine Yellow #FFC928 (Accent Only) */
+  --bw-color-primary: #FFC928;         /* Sunshine yellow accent */
+  --bw-color-primary-hover: #FFD65C;   /* Bright yellow hover */
+  --bw-color-primary-active: #E6B21F;  /* Pressed amber-yellow */
+  --bw-color-primary-tint: rgba(255, 201, 40, 0.12); /* Subtle selected state tint */
+  --bw-color-primary-text: #1C1D20;    /* Dark graphite text ON accent buttons (10.9:1 contrast) */
 
-  /* Typography */
-  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  --font-serif: Georgia, Cambria, 'Times New Roman', Times, serif;
+  /* Secondary Accent / Data Highlights */
+  --bw-color-secondary: #FFC928;
+  --bw-color-secondary-hover: #FFD65C;
 
-  /* Focus ring */
-  --focus-ring: 0 0 0 3px rgba(41, 87, 71, 0.25);
-  --focus-border: #295747;
+  /* Feature Accents (Unified to palette - features distinguished by icons & badges) */
+  --bw-color-planner-accent: #FFC928;
+  --bw-color-journeys-accent: #FFC928;
+  --bw-color-home-air-accent: #FFC928;
+
+  --bw-color-planner-chip-bg: rgba(255, 201, 40, 0.12);
+  --bw-color-planner-chip-text: #FFC928;
+  --bw-color-journeys-chip-bg: rgba(255, 201, 40, 0.12);
+  --bw-color-journeys-chip-text: #FFC928;
+  --bw-color-home-air-chip-bg: rgba(255, 201, 40, 0.12);
+  --bw-color-home-air-chip-text: #FFC928;
+
+  /* Photo Overlay Buttons */
+  --bw-color-overlay-btn: rgba(28, 29, 32, 0.45);
+  --bw-color-overlay-btn-hover: rgba(28, 29, 32, 0.65);
+
+  /* Status Colors */
+  --bw-color-error: #FF8A8A;
+  --bw-color-error-bg: rgba(255, 138, 138, 0.12);
+  --bw-color-error-border: #663333;
+  --bw-color-success: #6EE7B7;
+  --bw-color-success-bg: rgba(110, 231, 183, 0.12);
+  --bw-color-success-border: #2D5A47;
+
+  /* Typography Scales */
+  --bw-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --bw-font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, monospace;
+  --bw-font-serif: var(--bw-font-sans);
+
+  /* Shapes & Radii */
+  --bw-radius-sm: 8px;                 /* Inputs: 8px corners */
+  --bw-radius-md: 12px;                /* Cards: 12px corners */
+  --bw-radius-lg: 16px;                /* Large panels */
+  --bw-radius-pill: 9999px;            /* Pill buttons & badges */
+
+  /* Focus Ring */
+  --bw-focus-ring: 2px solid var(--bw-color-primary);
+  --bw-focus-offset: 2px;
+
+  /* Shadows & Tech Glows */
+  --bw-shadow-card: 0 2px 10px rgba(0, 0, 0, 0.45);
+  --bw-shadow-glow: 0 0 20px rgba(255, 201, 40, 0.2);
+  --bw-shadow-floating: 0 12px 36px rgba(0, 0, 0, 0.65);
+
+  /* Layout Dimensions & Navigation Surface */
+  --bw-nav-bg: #18191C;
+  --bw-sidebar-expanded-width: 248px;
+  --bw-sidebar-collapsed-width: 72px;
+  --bw-topbar-height: 56px;
 
   /* Transitions */
-  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
+  --bw-transition-base: 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  --bw-transition-smooth: 350ms cubic-bezier(0.16, 1, 0.3, 1);
 }

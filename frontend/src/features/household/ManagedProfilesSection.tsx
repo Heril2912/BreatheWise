@@ -352,7 +352,7 @@ export function ManagedProfilesSection({
             style={{
               margin: '0.25rem 0 0 0',
               fontSize: '0.8125rem',
-              color: 'var(--color-ink-secondary)',
+              color: 'var(--bw-color-text-muted, #B4B8B2)',
             }}
           >
             Children receive no login accounts. Guardianship is an explicit application
@@ -415,10 +415,10 @@ export function ManagedProfilesSection({
                 }}
               >
                 <div>
-                  <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-ink-primary)' }}>
+                  <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--bw-color-text, #F2F4F1)' }}>
                     {inv.child_display_name}
                   </div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--color-ink-muted)' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--bw-color-text-muted, #B4B8B2)' }}>
                     Proposed by: {inv.proposing_guardian_name} · Expires:{' '}
                     {new Date(inv.expires_at).toLocaleDateString()}
                   </div>
@@ -451,7 +451,7 @@ export function ManagedProfilesSection({
 
       {/* Authorized Child Profiles List */}
       {isLoading ? (
-        <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--color-ink-muted)' }}>
+        <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--bw-color-text-muted, #B4B8B2)' }}>
           Loading managed profiles...
         </p>
       ) : children.length > 0 ? (
@@ -470,10 +470,10 @@ export function ManagedProfilesSection({
                         marginLeft: '0.5rem',
                         fontSize: '0.6875rem',
                         textTransform: 'capitalize',
-                        backgroundColor: 'var(--color-warm-muted)',
+                        backgroundColor: 'var(--bw-color-raised, #2C2F34)',
                         padding: '0.125rem 0.375rem',
                         borderRadius: '4px',
-                        color: 'var(--color-ink-secondary)',
+                        color: 'var(--bw-color-text-muted, #B4B8B2)',
                       }}
                     >
                       {child.age_group}
@@ -499,7 +499,7 @@ export function ManagedProfilesSection({
           style={{
             margin: 0,
             fontSize: '0.875rem',
-            color: 'var(--color-ink-muted)',
+            color: 'var(--bw-color-text-muted, #B4B8B2)',
             lineHeight: 1.5,
           }}
         >
@@ -529,7 +529,7 @@ export function ManagedProfilesSection({
         >
           <div
             style={{
-              backgroundColor: 'var(--color-warm-surface)',
+              backgroundColor: 'var(--bw-color-surface, #24262A)',
               borderRadius: '8px',
               maxWidth: '460px',
               width: '100%',
@@ -537,10 +537,10 @@ export function ManagedProfilesSection({
               boxShadow: '0 10px 25px rgba(0, 0, 0, 0.1)',
             }}
           >
-            <h2 id="create-child-title" style={{ margin: '0 0 0.5rem 0', fontSize: '1.25rem', color: 'var(--color-ink-primary)' }}>
+            <h2 id="create-child-title" style={{ margin: '0 0 0.5rem 0', fontSize: '1.25rem', color: 'var(--bw-color-text, #F2F4F1)' }}>
               Add a child profile
             </h2>
-            <p style={{ margin: '0 0 1rem 0', fontSize: '0.875rem', color: 'var(--color-ink-secondary)', lineHeight: 1.45 }}>
+            <p style={{ margin: '0 0 1rem 0', fontSize: '0.875rem', color: 'var(--bw-color-text-muted, #B4B8B2)', lineHeight: 1.45 }}>
               Child profiles have no passwords or login credentials. As the creator, you become an initial guardian with care coordination access.
             </p>
 
@@ -582,7 +582,7 @@ export function ManagedProfilesSection({
 
               <div
                 style={{
-                  backgroundColor: 'var(--color-warm-muted)',
+                  backgroundColor: 'var(--bw-color-raised, #2C2F34)',
                   padding: '0.75rem',
                   borderRadius: '6px',
                   marginBottom: '1rem',
@@ -656,7 +656,7 @@ export function ManagedProfilesSection({
         >
           <div
             style={{
-              backgroundColor: 'var(--color-warm-surface)',
+              backgroundColor: 'var(--bw-color-surface, #24262A)',
               borderRadius: '8px',
               maxWidth: '520px',
               width: '100%',
@@ -666,13 +666,13 @@ export function ManagedProfilesSection({
               boxShadow: '0 10px 25px rgba(0, 0, 0, 0.1)',
             }}
           >
-            <h2 id="detail-child-title" style={{ margin: '0 0 0.5rem 0', fontSize: '1.25rem', color: 'var(--color-ink-primary)' }}>
+            <h2 id="detail-child-title" style={{ margin: '0 0 0.5rem 0', fontSize: '1.25rem', color: 'var(--bw-color-text, #F2F4F1)' }}>
               Manage {selectedChildDetail.child.display_name}
             </h2>
 
             {/* Profile details edit form */}
             <form onSubmit={handleEditSubmit} style={{ marginBottom: '1.5rem' }}>
-              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.75rem 0', color: 'var(--color-ink-primary)' }}>
+              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.75rem 0', color: 'var(--bw-color-text, #F2F4F1)' }}>
                 Profile details
               </h3>
               <div className="input-group" style={{ marginBottom: '0.75rem' }}>
@@ -726,11 +726,11 @@ export function ManagedProfilesSection({
               </div>
             </form>
 
-            <hr style={{ border: 'none', borderTop: '1px solid var(--color-warm-border)', margin: '1.25rem 0' }} />
+            <hr style={{ border: 'none', borderTop: '1px solid var(--bw-color-border, #3A3D43)', margin: '1.25rem 0' }} />
 
             {/* Active Guardians List */}
             <div style={{ marginBottom: '1.5rem' }}>
-              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0', color: 'var(--color-ink-primary)' }}>
+              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0', color: 'var(--bw-color-text, #F2F4F1)' }}>
                 Active guardians ({selectedChildDetail.guardians.length})
               </h3>
               <div className="members-list" role="list">
@@ -747,10 +747,10 @@ export function ManagedProfilesSection({
 
             {/* Propose Co-Guardian */}
             <form onSubmit={handleProposeGuardian} style={{ marginBottom: '1.5rem' }}>
-              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0', color: 'var(--color-ink-primary)' }}>
+              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0', color: 'var(--bw-color-text, #F2F4F1)' }}>
                 Invite co-guardian
               </h3>
-              <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.8125rem', color: 'var(--color-ink-secondary)' }}>
+              <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.8125rem', color: 'var(--bw-color-text-muted, #B4B8B2)' }}>
                 Propose another active adult member in {householdName} to share care coordination. Requires your password.
               </p>
 
@@ -813,14 +813,14 @@ export function ManagedProfilesSection({
               </div>
             </form>
 
-            <hr style={{ border: 'none', borderTop: '1px solid var(--color-warm-border)', margin: '1.25rem 0' }} />
+            <hr style={{ border: 'none', borderTop: '1px solid var(--bw-color-border, #3A3D43)', margin: '1.25rem 0' }} />
 
             {/* Relinquish Guardianship Section */}
             <div style={{ marginBottom: '1.25rem' }}>
-              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0', color: 'var(--color-ink-primary)' }}>
+              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0', color: 'var(--bw-color-text, #F2F4F1)' }}>
                 Relinquish guardianship
               </h3>
-              <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.8125rem', color: 'var(--color-ink-secondary)' }}>
+              <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.8125rem', color: 'var(--bw-color-text-muted, #B4B8B2)' }}>
                 Step down as a guardian for {selectedChildDetail.child.display_name}. Another guardian must remain.
               </p>
 
@@ -882,10 +882,10 @@ export function ManagedProfilesSection({
 
             {/* Archive Child Profile Section */}
             <div style={{ marginBottom: '1rem' }}>
-              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0', color: 'var(--color-ink-primary)' }}>
+              <h3 style={{ fontSize: '0.9375rem', margin: '0 0 0.5rem 0', color: 'var(--bw-color-text, #F2F4F1)' }}>
                 Archive profile
               </h3>
-              <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.8125rem', color: 'var(--color-ink-secondary)' }}>
+              <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.8125rem', color: 'var(--bw-color-text-muted, #B4B8B2)' }}>
                 Archiving removes the child profile from household views. Preserves care history for existing guardians.
               </p>
 

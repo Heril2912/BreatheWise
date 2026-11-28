@@ -136,72 +136,51 @@ export function RegisterPage({ onNavigate, onRegisterSuccess }: RegisterPageProp
 
   return (
     <div className="login-container">
-      {/* Brand Panel */}
+      {/* Left Media Panel: Full-height video with dark gradient & white typography */}
       <section className="brand-panel" aria-label="BreatheWise Introduction">
+        <div className="brand-media-bg">
+          <video
+            src="/images/auth-morning-light.mp4"
+            poster="/images/auth-morning-light.jpg"
+            muted
+            loop
+            autoPlay
+            playsInline
+            aria-hidden="true"
+          />
+        </div>
+        <div className="brand-media-scrim" />
+
         <header className="brand-top">
           <div className="brand-logo-lockup">
             <svg
-              className="brand-icon"
-              viewBox="0 0 28 28"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
               fill="none"
-              xmlns="http://www.w3.org/2000/svg"
+              stroke="var(--bw-color-primary, #FFC928)"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
               aria-hidden="true"
             >
-              <path
-                d="M14 3C8.5 7 5 12.5 5 17.5C5 22.5 9 26 14 26C19 26 23 22.5 23 17.5C23 12.5 19.5 7 14 3Z"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M14 9V23M14 14C11.5 13 8.5 14 8.5 14M14 18C16.5 17 19.5 18 19.5 18"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-              />
+              <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+              <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
             </svg>
-            <span className="brand-wordmark">BreatheWise</span>
+            <span className="brand-wordmark" style={{ fontFamily: 'var(--bw-font-sans)', fontWeight: 500 }}>
+              BreatheWise
+            </span>
           </div>
         </header>
 
         <div className="brand-body">
-          <h1 className="brand-headline">
-            A little planning.
-            <br />
-            A better everyday.
-          </h1>
+          <h1 className="brand-headline">Start breathing easier.</h1>
           <p className="brand-supporting">
-            Bring your household’s plans, journeys, and home-air actions together.
+            Set up your household space to coordinate air awareness, routines, and journeys.
           </p>
         </div>
 
-        <svg
-          className="brand-art"
-          viewBox="0 0 200 200"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          aria-hidden="true"
-        >
-          <path
-            d="M20 160C60 160 80 120 100 80C120 40 160 40 180 50"
-            stroke="currentColor"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-          <path
-            d="M30 180C70 180 95 140 115 100C135 60 165 70 190 75"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          <circle cx="100" cy="80" r="4" fill="currentColor" />
-          <circle cx="140" cy="50" r="3" fill="currentColor" />
-        </svg>
-
-        <footer className="brand-footer">
-          <span>Healthy households in changing air.</span>
-        </footer>
+        <footer className="brand-footer" />
       </section>
 
       {/* Form Panel */}
@@ -256,12 +235,12 @@ export function RegisterPage({ onNavigate, onRegisterSuccess }: RegisterPageProp
               <div
                 style={{
                   padding: '0.625rem 0.875rem',
-                  backgroundColor: 'var(--color-warm-muted)',
-                  border: '1px solid var(--color-warm-border)',
+                  backgroundColor: 'var(--bw-color-surface-raised, #2C2F34)',
+                  border: '1px solid var(--bw-color-border, #3A3D43)',
                   borderRadius: '6px',
                   fontSize: '0.8125rem',
                   lineHeight: 1.45,
-                  color: 'var(--color-ink-secondary)',
+                  color: 'var(--bw-color-text-muted, #9AA7A0)',
                   marginBottom: '1.25rem',
                 }}
               >
@@ -270,15 +249,10 @@ export function RegisterPage({ onNavigate, onRegisterSuccess }: RegisterPageProp
 
               {serverError && (
                 <div
-                  className="status-banner status-banner-notice"
+                  className="status-banner status-banner-error"
                   role="alert"
                   aria-live="polite"
-                  style={{
-                    backgroundColor: '#fef2f2',
-                    borderColor: '#fca5a5',
-                    color: '#991b1b',
-                    marginBottom: '1rem',
-                  }}
+                  style={{ marginBottom: '1rem' }}
                 >
                   <span>{serverError}</span>
                 </div>
@@ -379,7 +353,7 @@ export function RegisterPage({ onNavigate, onRegisterSuccess }: RegisterPageProp
                     id="password-policy-hint"
                     style={{
                       fontSize: '0.75rem',
-                      color: 'var(--color-ink-muted)',
+                      color: 'var(--bw-color-text-muted, #9AA7A0)',
                       marginTop: '0.25rem',
                     }}
                   >

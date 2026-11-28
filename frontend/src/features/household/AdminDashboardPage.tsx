@@ -11,7 +11,6 @@ import {
   type InvitationMetadata,
 } from '../../api/households'
 import { ApiError } from '../../api/client'
-import { HomePlanningOverview } from '../planner/HomePlanningOverview'
 import './AdminDashboardPage.css'
 
 export interface HouseholdAdminViewModel {
@@ -49,6 +48,7 @@ interface AdminDashboardPageProps {
   onSelectHousehold?: (householdId: string) => void
   onMembersChanged?: () => void
   onHouseholdLeaveSuccess?: () => void
+  onSignOut?: () => void
   isFixture?: boolean
 }
 
@@ -99,6 +99,7 @@ export function AdminDashboardPage({
   onSelectHousehold,
   onMembersChanged,
   onHouseholdLeaveSuccess,
+  onSignOut,
   isFixture = false,
 }: AdminDashboardPageProps) {
   // Modal states
@@ -345,32 +346,32 @@ export function AdminDashboardPage({
         is_current_user: m.isCurrentUser,
       }))}
       onNavigate={onNavigate}
+      activeNav="household"
       onHouseholdLeaveSuccess={onHouseholdLeaveSuccess}
+      onSignOut={onSignOut}
       isFixture={isFixture}
       fixtureNoticeText="Viewing the household administrator dashboard with synthetic fixture data. Excluded from production builds."
     >
-      {/* A. Page Heading with Context and Primary Action */}
-      <header className="page-header admin-overview-header">
-        <div className="admin-overview-header-copy">
-          <h1 className="page-title">Household overview</h1>
-          <p className="page-subtitle">
-            Manage membership and review coordinated daily setup for{' '}
-            <strong className="admin-overview-hh-name">{data.household.name}</strong>.
+      {/* A. Clean Household Header and Primary Action */}
+      <header className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
+        <div>
+          <h1 className="page-title" style={{ margin: 0 }}>Household</h1>
+          <p className="page-subtitle" style={{ margin: '0.25rem 0 0', color: 'var(--bw-color-text-muted, #B4B8B2)' }}>
+            Manage members, roles, profiles, and invitations for{' '}
+            <strong>{data.household.name}</strong>.
           </p>
         </div>
-        <div className="admin-overview-primary-action">
-          <button
-            ref={inviteButtonRef}
-            type="button"
-            className="submit-btn primary-invite-btn"
-            onClick={handleOpenInviteModal}
-          >
-            <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" style={{ marginRight: '0.375rem' }}>
-              <path d="M8 9a3 3 0 100-6 3 3 0 000 6zM8 11a6 6 0 016 6H2a6 6 0 016-6zM16 7a1 1 0 10-2 0v1h-1a1 1 0 100 2h1v1a1 1 0 102 0v-1h1a1 1 0 100-2h-1V7z" />
-            </svg>
-            Invite an adult
-          </button>
-        </div>
+        <button
+          ref={inviteButtonRef}
+          type="button"
+          className="submit-btn primary-invite-btn"
+          onClick={handleOpenInviteModal}
+        >
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" style={{ marginRight: '0.375rem' }}>
+            <path d="M8 9a3 3 0 100-6 3 3 0 000 6zM8 11a6 6 0 016 6H2a6 6 0 016-6zM16 7a1 1 0 10-2 0v1h-1a1 1 0 100 2h1v1a1 1 0 102 0v-1h1a1 1 0 100-2h-1V7z" />
+          </svg>
+          Invite an adult
+        </button>
       </header>
 
       {/* Global In-Page Confirmation Banner */}
@@ -393,7 +394,7 @@ export function AdminDashboardPage({
           role="region"
         >
           <div className="card-header-row" style={{ marginBottom: '0.75rem' }}>
-            <h2 id="attention-heading" className="card-heading" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#92400e' }}>
+            <h2 id="attention-heading" className="card-heading" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--bw-color-primary, #FFC928)' }}>
               <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                 <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
               </svg>
@@ -410,15 +411,19 @@ export function AdminDashboardPage({
         </section>
       )}
 
-      <HomePlanningOverview
-        householdId={data.household.id}
-        householdTimezone={data.household.timezone}
-        onNavigate={onNavigate}
-      />
-
       <div className="dashboard-grid">
-        {/* C. Setup Guidance (Collapsible, verified conditions, single-adult valid) */}
-        {!checklistDismissed && (
+        {/* C. Setup Guidance (Collapsed once complete; single-adult valid) */}
+        {checklistDismissed ? (
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className="checklist-toggle-btn"
+              onClick={() => setChecklistDismissed(false)}
+            >
+              Show setup checklist
+            </button>
+          </div>
+        ) : (
           <section
             className="dashboard-card checklist-card"
             aria-labelledby="checklist-heading"
@@ -723,37 +728,6 @@ export function AdminDashboardPage({
           }))}
           isFixture={isFixture}
         />
-
-        {/* F. Upcoming Feature Areas (Secondary & Informational) */}
-        <section className="dashboard-card upcoming-features-card" aria-labelledby="features-heading">
-          <h2 id="features-heading" className="card-heading" style={{ marginBottom: '0.5rem' }}>
-            Upcoming capabilities
-          </h2>
-          <p className="upcoming-subtext">
-            Coordinated family tools connecting to your household space in future updates:
-          </p>
-
-          <div className="features-grid">
-            <div className="feature-intro-card">
-              <h3 className="feature-title">Family Day Planner</h3>
-              <p className="feature-desc">
-                Coordinate fixed commitments and flexible routines with privacy-protected availability.
-              </p>
-            </div>
-            <div className="feature-intro-card">
-              <h3 className="feature-title">Sustainable Journeys</h3>
-              <p className="feature-desc">
-                Shared ride opportunities with eco-first routing and transparent household comparisons.
-              </p>
-            </div>
-            <div className="feature-intro-card">
-              <h3 className="feature-title">Home Air Action Plan</h3>
-              <p className="feature-desc">
-                Evidence-backed indoor air guidance personalized to your dwelling and equipment.
-              </p>
-            </div>
-          </div>
-        </section>
       </div>
 
       {/* Accessible Invitation Generation Modal */}

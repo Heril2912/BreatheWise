@@ -10,10 +10,20 @@ export function OnboardingChoicePage({ onNavigate }: OnboardingChoicePageProps) 
     <div className="login-container">
       {/* Brand Panel */}
       <section className="brand-panel" aria-label="BreatheWise Introduction">
+        <div className="brand-media-bg">
+          <img
+            src="/images/hero-home-window.jpg"
+            alt="Warm indoor living room with wide windows looking out into morning natural light"
+          />
+        </div>
+        <div className="brand-media-scrim" />
+
         <header className="brand-top">
-          <div className="brand-logo-lockup">
+          <div className="brand-logo-lockup" onClick={() => onNavigate('/')} role="button" tabIndex={0} style={{ cursor: 'pointer' }} aria-label="BreatheWise Home">
             <svg
               className="brand-icon"
+              width="28"
+              height="28"
               viewBox="0 0 28 28"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
@@ -33,7 +43,6 @@ export function OnboardingChoicePage({ onNavigate }: OnboardingChoicePageProps) 
                 strokeLinecap="round"
               />
             </svg>
-            <span className="brand-wordmark">BreatheWise</span>
           </div>
         </header>
 
@@ -44,32 +53,9 @@ export function OnboardingChoicePage({ onNavigate }: OnboardingChoicePageProps) 
             A better everyday.
           </h1>
           <p className="brand-supporting">
-            Bring your household’s plans, journeys, and home-air actions together.
+            Bring your household’s plans, journeys, and home-air actions together in one calm space.
           </p>
         </div>
-
-        <svg
-          className="brand-art"
-          viewBox="0 0 200 200"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          aria-hidden="true"
-        >
-          <path
-            d="M20 160C60 160 80 120 100 80C120 40 160 40 180 50"
-            stroke="currentColor"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-          <path
-            d="M30 180C70 180 95 140 115 100C135 60 165 70 190 75"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          <circle cx="100" cy="80" r="4" fill="currentColor" />
-          <circle cx="140" cy="50" r="3" fill="currentColor" />
-        </svg>
 
         <footer className="brand-footer">
           <span>Healthy households in changing air.</span>
@@ -78,10 +64,12 @@ export function OnboardingChoicePage({ onNavigate }: OnboardingChoicePageProps) 
 
       {/* Main Content Area */}
       <main className="form-panel">
-        <div className="form-content">
-          <div className="form-header">
-            <h2 className="form-title">Bring your household together</h2>
-            <p className="form-subtitle">
+        <div className="form-content onboarding-choice-content">
+          <div className="form-header" style={{ marginBottom: '1.25rem' }}>
+            <h2 className="form-title" style={{ fontSize: '1.75rem', marginBottom: '0.5rem' }}>
+              Bring your household together
+            </h2>
+            <p className="form-subtitle" style={{ margin: 0 }}>
               Create a shared space for your household, or join one you’ve been invited to.
             </p>
           </div>

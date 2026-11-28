@@ -62,6 +62,28 @@ from app.core.config import Settings, settings
 logger = logging.getLogger(__name__)
 
 
+def _combine_date_and_time_only(
+    date_val: Any, time_val: Any, tz_name: str
+) -> str | None:
+    """Combines a YYYY-MM-DD date and HH:MM[:SS] time-only string in tz_name."""
+    if not date_val or str(date_val).strip().lower() in ("", "none", "null"):
+        return None
+    if not _is_time_only(time_val):
+        return None
+    try:
+        tz = ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        tz = ZoneInfo("UTC")
+    try:
+        d = date.fromisoformat(str(date_val).strip()[:10])
+        parts = [int(p) for p in str(time_val).strip().split(":")]
+        hh, mm = parts[0], parts[1]
+        ss = parts[2] if len(parts) > 2 else 0
+        return datetime(d.year, d.month, d.day, hh, mm, ss, tzinfo=tz).isoformat()
+    except (ValueError, IndexError):
+        return None
+
+
 def _is_time_only(val: Any) -> bool:
     if not val or val == "none":
         return False
@@ -75,6 +97,7 @@ def _is_time_only(val: Any) -> bool:
 _EXPLICIT_CALENDAR_DATE_RE = re.compile(
     r"\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|"
     r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2}|"
+    r"\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*|"
     r"\d{1,2}(?:st|nd|rd|th))\b",
     re.IGNORECASE,
 )
@@ -151,7 +174,7 @@ def _apply_authoritative_relative_date(
                         op.scheduled_start = _retarget_dt(op.scheduled_start, auth_date)
                         if op.scheduled_end is not None:
                             op.scheduled_end = op.scheduled_end + day_delta
-                elif op.scheduled_date is not None and op.scheduled_date != auth_date:
+                if op.scheduled_date is not None and op.scheduled_date != auth_date:
                     op.scheduled_date = auth_date
     elif isinstance(payload, RawQueryDecision):
         if payload.query_operation.target_date is not None and payload.query_operation.target_date != auth_date:
@@ -276,7 +299,22 @@ class InterpretationService:
             )
 
         # 4. Strict Pydantic parsing
-        parsed_payload, parse_error = self._parse_payload(gen_result.parsed_json)
+        try:
+            _tz_check = ZoneInfo(context.timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            _tz_check = ZoneInfo("UTC")
+        _req_day = context.request_timestamp.astimezone(_tz_check).date()
+        relative_source = context.user_text
+        _auth_fallback_date = resolve_relative_date_if_unambiguous(relative_source, _req_day)
+        if _auth_fallback_date is None and context.original_request_text:
+            relative_source = context.original_request_text
+            _auth_fallback_date = resolve_relative_date_if_unambiguous(relative_source, _req_day)
+
+        parsed_payload, parse_error = self._parse_payload(
+            gen_result.parsed_json,
+            tz_name=context.timezone,
+            fallback_date=_auth_fallback_date,
+        )
         if parse_error or parsed_payload is None:
             diag = InterpretationDiagnostics(
                 prompt_version=prompt_version,
@@ -301,7 +339,7 @@ class InterpretationService:
         # 4b. Ground unambiguous relative dates authoritatively in request-local date
         _apply_authoritative_relative_date(
             parsed_payload,
-            context.user_text,
+            relative_source,
             context.request_timestamp,
             context.timezone,
         )
@@ -361,7 +399,10 @@ class InterpretationService:
         )
 
     def _parse_payload(
-        self, data: dict[str, Any]
+        self,
+        data: dict[str, Any],
+        tz_name: str = "UTC",
+        fallback_date: date | None = None,
     ) -> tuple[RawInterpretationPayload | None, str | None]:
         decision = data.get("decision")
         if not decision:
@@ -412,11 +453,26 @@ class InterpretationService:
 
                         if _is_time_only(s_start):
                             raw_time = raw_time or str(s_start)
-                            s_start = None
+                            date_for_combine = (
+                                s_date
+                                if s_date and str(s_date).strip().lower() not in ("", "none", "null")
+                                else (fallback_date.isoformat() if fallback_date else None)
+                            )
+                            combined_start = _combine_date_and_time_only(
+                                date_for_combine, s_start, tz_name
+                            )
+                            s_start = combined_start
 
                         raw_end = raw_op.get("scheduled_end")
                         if _is_time_only(raw_end):
-                            raw_end = None
+                            date_for_combine = (
+                                s_date
+                                if s_date and str(s_date).strip().lower() not in ("", "none", "null")
+                                else (fallback_date.isoformat() if fallback_date else None)
+                            )
+                            raw_end = _combine_date_and_time_only(
+                                date_for_combine, raw_end, tz_name
+                            )
 
                         # Reconcile schedule mutual exclusivity in create:
                         sched_type = raw_op.get("schedule_type")
@@ -484,11 +540,26 @@ class InterpretationService:
                         s_date = raw_op.get("scheduled_date")
                         if _is_time_only(s_start):
                             raw_time = raw_time or str(s_start)
-                            s_start = None
+                            date_for_combine = (
+                                s_date
+                                if s_date and str(s_date).strip().lower() not in ("", "none", "null")
+                                else (fallback_date.isoformat() if fallback_date else None)
+                            )
+                            combined_start = _combine_date_and_time_only(
+                                date_for_combine, s_start, tz_name
+                            )
+                            s_start = combined_start
 
                         raw_end = raw_op.get("scheduled_end")
                         if _is_time_only(raw_end):
-                            raw_end = None
+                            date_for_combine = (
+                                s_date
+                                if s_date and str(s_date).strip().lower() not in ("", "none", "null")
+                                else (fallback_date.isoformat() if fallback_date else None)
+                            )
+                            raw_end = _combine_date_and_time_only(
+                                date_for_combine, raw_end, tz_name
+                            )
 
                         cleaned_date = s_date if s_date and s_date != "none" else None
                         cleaned_start = s_start if s_start and s_start != "none" else None

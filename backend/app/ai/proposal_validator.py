@@ -559,7 +559,25 @@ class ProposalValidationService:
             to_d = request_date
             notice_date = request_date.isoformat()
 
+        _GENERIC_QUERY_TOKENS = {
+            "a", "an", "the", "my", "our", "all", "everything", "anything",
+            "activity", "activities", "schedule", "scheduled", "plan", "plans",
+            "planned", "task", "tasks", "event", "events", "today", "tomorrow",
+            "yesterday", "tonight", "day", "week", "month", "upcoming", "for",
+            "on", "in", "at", "to", "of", "tell", "me", "which", "what", "whats",
+            "is", "are", "show", "list", "get", "find", "check", "do", "i", "have",
+            "we", "there", "any",
+        }
         raw_q = query_op.query_text.strip() if query_op.query_text else None
+        if raw_q:
+            q_tokens = [
+                tok.strip(".,?!'\"()[]{}:;")
+                for tok in raw_q.lower().split()
+                if tok.strip(".,?!'\"()[]{}:;")
+            ]
+            if q_tokens and all(tok in _GENERIC_QUERY_TOKENS for tok in q_tokens):
+                raw_q = None
+
         query = ActivityListQuery(
             status=query_op.status,
             from_date=from_d,

@@ -884,6 +884,10 @@ class ConversationSessionStartPayload(BaseModel):
         default=True,
         description="If true, resumes the active session for (actor, household) when present.",
     )
+    ask_before_saving: bool | None = Field(
+        default=None,
+        description="Optional initial confirmation preference when creating a new session.",
+    )
 
 
 class ConversationSessionPolicyUpdatePayload(BaseModel):

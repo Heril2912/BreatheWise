@@ -569,10 +569,18 @@ class ActivityService:
                 activity.scheduled_end = None
 
             if req.scheduled_start is not None:
+                old_start = activity.scheduled_start
                 new_start = resolve_household_datetime(db, household_id, req.scheduled_start)
-                changed_fields["scheduled_start"] = {"old": activity.scheduled_start.isoformat() if activity.scheduled_start else None, "new": new_start.isoformat()}
+                changed_fields["scheduled_start"] = {"old": old_start.isoformat() if old_start else None, "new": new_start.isoformat()}
                 activity.scheduled_start = new_start
                 activity.scheduled_date = None
+                if (
+                    req.scheduled_end is None
+                    and "scheduled_end" not in req.clear_fields
+                    and activity.scheduled_end is not None
+                    and old_start is not None
+                ):
+                    activity.scheduled_end = new_start + (activity.scheduled_end - old_start)
 
             if req.scheduled_end is not None:
                 new_end = resolve_household_datetime(db, household_id, req.scheduled_end)

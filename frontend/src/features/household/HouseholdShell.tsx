@@ -1,9 +1,11 @@
 import { useState, useRef, useEffect, type ReactNode } from 'react'
-import { getInitials } from '../../shared/formatters'
-import { logoutUser } from '../../api/auth'
 import { leaveHousehold, type MemberDirectoryEntry } from '../../api/households'
 import { AccountSecurityModal } from '../auth/AccountSecurityModal'
 import { HouseholdPrivacyModal } from './HouseholdPrivacyModal'
+import {
+  DualRailSidebar,
+  type WorkspaceNavId,
+} from '../navigation/DualRailSidebar'
 import './AdminDashboardPage.css'
 
 export interface SharedHouseholdContext {
@@ -26,18 +28,37 @@ interface HouseholdShellProps {
   members?: MemberDirectoryEntry[]
   onNavigate: (route: string) => void
   onHouseholdLeaveSuccess?: () => void
-  onOpenPrivacy?: () => void
-  activeNav?:
-    | 'overview'
-    | 'activities'
-    | 'conversation'
-    | 'tools'
-    | 'members'
-    | 'profiles'
-    | 'privacy'
+  onSignOut?: () => void
+  activeNav?: WorkspaceNavId
+  pageTitle?: string
   isFixture?: boolean
   fixtureNoticeText?: string
   children: ReactNode
+}
+
+const SIDEBAR_STORAGE_KEY = 'bw_sidebar_expanded'
+
+function getPageTitleForNav(nav: WorkspaceNavId, explicit?: string): string {
+  if (explicit) return explicit
+  switch (nav) {
+    case 'assistant':
+      return 'Assistant'
+    case 'planner':
+      return 'Planner'
+    case 'journeys':
+      return 'Journeys'
+    case 'home-air':
+      return 'Home Air'
+    case 'household':
+    case 'members':
+      return 'Household'
+    case 'profiles':
+      return 'Profiles'
+    case 'privacy':
+      return 'Privacy'
+    default:
+      return 'Overview'
+  }
 }
 
 export function HouseholdShell({
@@ -48,14 +69,42 @@ export function HouseholdShell({
   members = [],
   onNavigate,
   onHouseholdLeaveSuccess,
+  onSignOut,
   activeNav = 'overview',
+  pageTitle,
   isFixture = false,
   fixtureNoticeText = 'Development inspection: Viewing with synthetic fixture data. Excluded from production builds.',
   children,
 }: HouseholdShellProps) {
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
-  const [householdMenuOpen, setHouseholdMenuOpen] = useState(false)
+  const [viewportMode, setViewportMode] = useState<'mobile' | 'tablet' | 'desktop'>(() => {
+    if (typeof window === 'undefined') return 'desktop'
+    if (window.innerWidth < 768) return 'mobile'
+    if (window.innerWidth < 1200) return 'tablet'
+    return 'desktop'
+  })
+
+  // Desktop persisted preference (>= 1200px default expanded unless saved 'false')
+  const [desktopExpanded, setDesktopExpanded] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true
+    try {
+      const saved = localStorage.getItem(SIDEBAR_STORAGE_KEY)
+      if (saved !== null) return saved === 'true'
+    } catch {
+      // ignore
+    }
+    return true
+  })
+
+  // Tablet session expansion (768-1199px defaults collapsed cleanly without overwriting desktop pref)
+  const [tabletExpanded, setTabletExpanded] = useState<boolean>(false)
+
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('mobileDrawer') === '1'
+    }
+    return false
+  })
+
   const [securityModalOpen, setSecurityModalOpen] = useState(false)
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false)
   const [leaveModalOpen, setLeaveModalOpen] = useState(false)
@@ -63,53 +112,49 @@ export function HouseholdShell({
   const [isLeaving, setIsLeaving] = useState(false)
   const [isSwitchingHousehold, setIsSwitchingHousehold] = useState(false)
 
-  const accountMenuRef = useRef<HTMLDivElement>(null)
-  const householdMenuRef = useRef<HTMLDivElement>(null)
-  const drawerRef = useRef<HTMLDivElement>(null)
   const mobileToggleRef = useRef<HTMLButtonElement>(null)
+  const mainContainerRef = useRef<HTMLDivElement>(null)
 
-  // Close menus and drawer on Esc or outside clicks
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const syncViewport = () => {
+      const w = window.innerWidth
+      if (w < 768) setViewportMode('mobile')
+      else if (w < 1200) {
+        setViewportMode((prev) => {
+          if (prev === 'desktop') setTabletExpanded(false)
+          return 'tablet'
+        })
+      } else {
+        setViewportMode('desktop')
+        setMobileDrawerOpen(false)
+      }
+    }
+    window.addEventListener('resize', syncViewport)
+    return () => window.removeEventListener('resize', syncViewport)
+  }, [])
+
+  // Keep background main area non-interactive when mobile drawer is open
+  useEffect(() => {
+    const el = mainContainerRef.current
+    if (!el) return
+    if (viewportMode === 'mobile' && mobileDrawerOpen) {
+      el.setAttribute('inert', '')
+    } else {
+      el.removeAttribute('inert')
+    }
+  }, [viewportMode, mobileDrawerOpen])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (mobileDrawerOpen) {
-          setMobileDrawerOpen(false)
-          mobileToggleRef.current?.focus()
-        }
-        setAccountMenuOpen(false)
-        setHouseholdMenuOpen(false)
         setSecurityModalOpen(false)
         setPrivacyModalOpen(false)
+        setLeaveModalOpen(false)
       }
     }
-    const handleClickOutside = (e: MouseEvent) => {
-      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
-        setAccountMenuOpen(false)
-      }
-      if (householdMenuRef.current && !householdMenuRef.current.contains(e.target as Node)) {
-        setHouseholdMenuOpen(false)
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-      document.removeEventListener('mousedown', handleClickOutside)
-    }
-  }, [mobileDrawerOpen])
-
-  // Prevent background scrolling when mobile drawer is open
-  useEffect(() => {
-    if (mobileDrawerOpen) {
-      document.body.style.overflow = 'hidden'
-      drawerRef.current?.focus()
-    } else {
-      document.body.style.overflow = ''
-    }
-    return () => {
-      document.body.style.overflow = ''
-    }
-  }, [mobileDrawerOpen])
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   const [prevHouseholdId, setPrevHouseholdId] = useState(household.id)
   if (household.id !== prevHouseholdId) {
@@ -117,20 +162,28 @@ export function HouseholdShell({
     setIsSwitchingHousehold(false)
   }
 
-  const handleSignOut = async () => {
-    setAccountMenuOpen(false)
-    setMobileDrawerOpen(false)
-    try {
-      await logoutUser()
-    } catch {
-      // Proceed with navigation even if server fails
+  const handleToggleSidebar = () => {
+    if (viewportMode === 'tablet') {
+      setTabletExpanded((prev) => !prev)
+    } else {
+      setDesktopExpanded((prev) => {
+        const next = !prev
+        try {
+          localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next))
+        } catch {
+          // ignore
+        }
+        return next
+      })
     }
-    onNavigate('/login')
   }
 
-  const handleNavClick = (sectionId?: string) => {
+  const handleNavClick = (route: string, sectionId?: string) => {
     setMobileDrawerOpen(false)
-    if (sectionId) {
+    if (viewportMode === 'tablet') {
+      setTabletExpanded(false)
+    }
+    if (sectionId && window.location.pathname === route.split('#')[0]) {
       const el = document.getElementById(sectionId)
       if (el) {
         el.scrollIntoView({ behavior: 'smooth' })
@@ -138,274 +191,96 @@ export function HouseholdShell({
         return
       }
     }
-    onNavigate('/dashboard')
+    onNavigate(route)
   }
 
-  const roleDisplay = currentUser.role === 'administrator' ? 'Household Administrator' : 'Adult Member'
-  const hasMultipleHouseholds = availableHouseholds.length > 1
+  const handleConfirmLeave = async () => {
+    setIsLeaving(true)
+    setLeaveError(null)
+    try {
+      await leaveHousehold(household.id)
+      setLeaveModalOpen(false)
+      if (onHouseholdLeaveSuccess) {
+        onHouseholdLeaveSuccess()
+      } else {
+        onNavigate('/onboarding/household')
+      }
+    } catch (err: unknown) {
+      setLeaveError(err instanceof Error ? err.message : 'Unable to leave household.')
+      setIsLeaving(false)
+    }
+  }
+
+  const isSidebarExpanded =
+    viewportMode === 'desktop' ? desktopExpanded : tabletExpanded
+  const resolvedPageTitle = getPageTitleForNav(activeNav, pageTitle)
 
   return (
-    <div className="admin-layout">
-      {/* Skip to Content for Accessibility */}
+    <div
+      className="admin-layout"
+      data-sidebar-mode={
+        viewportMode === 'mobile'
+          ? 'mobile'
+          : viewportMode === 'tablet'
+            ? 'collapsed'
+            : desktopExpanded
+              ? 'expanded'
+              : 'collapsed'
+      }
+    >
       <a href="#household-main-content" className="skip-link">
         Skip to main content
       </a>
 
-      {/* Desktop Sidebar Navigation */}
-      <aside className="admin-sidebar" aria-label="Household Workspace Navigation">
-        <div className="sidebar-brand">
-          <svg
-            className="sidebar-icon"
-            viewBox="0 0 28 28"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-            aria-hidden="true"
-          >
-            <path
-              d="M14 3C8.5 7 5 12.5 5 17.5C5 22.5 9 26 14 26C19 26 23 22.5 23 17.5C23 12.5 19.5 7 14 3Z"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M14 9V23M14 14C11.5 13 8.5 14 8.5 14M14 18C16.5 17 19.5 18 19.5 18"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              strokeLinecap="round"
-            />
-          </svg>
-          <span className="sidebar-wordmark">BreatheWise</span>
-        </div>
-
-        <nav className="sidebar-nav" aria-label="Workspace sections">
-          <button
-            type="button"
-            className={`nav-link ${activeNav === 'overview' ? 'active' : ''}`}
-            aria-current={activeNav === 'overview' ? 'page' : undefined}
-            onClick={() => handleNavClick()}
-          >
-            <span>Overview</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-link ${activeNav === 'activities' ? 'active' : ''}`}
-            aria-current={activeNav === 'activities' ? 'page' : undefined}
-            onClick={() => {
-              setMobileDrawerOpen(false)
-              onNavigate('/activities')
-            }}
-          >
-            <span>Activities</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-link ${activeNav === 'conversation' ? 'active' : ''}`}
-            aria-current={activeNav === 'conversation' ? 'page' : undefined}
-            onClick={() => {
-              setMobileDrawerOpen(false)
-              onNavigate('/assistant/conversation')
-            }}
-          >
-            <span>Conversation</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-link ${activeNav === 'tools' ? 'active' : ''}`}
-            aria-current={activeNav === 'tools' ? 'page' : undefined}
-            onClick={() => {
-              setMobileDrawerOpen(false)
-              onNavigate('/assistant/tools')
-            }}
-          >
-            <span>Assistant tools</span>
-          </button>
-          <button
-            type="button"
-            className="nav-link"
-            onClick={() => handleNavClick(currentUser.role === 'administrator' ? 'members-heading' : 'member-directory-heading')}
-          >
-            <span>Members & Access</span>
-          </button>
-          <button
-            type="button"
-            className="nav-link"
-            onClick={() => handleNavClick('managed-profiles-heading')}
-          >
-            <span>Managed Profiles</span>
-          </button>
-          <button
-            type="button"
-            className="nav-link"
-            onClick={() => {
-              setPrivacyModalOpen(true)
-            }}
-          >
-            <span>Household Privacy</span>
-          </button>
-        </nav>
-
-        <footer className="sidebar-footer">
-          <div className="sidebar-footer-role">{roleDisplay}</div>
-          <div className="sidebar-footer-household">{household.name}</div>
-        </footer>
-      </aside>
+      {/* Desktop & Tablet Single Sidebar (unmounted on mobile so no hidden focusable duplicates exist) */}
+      {viewportMode !== 'mobile' && (
+        <DualRailSidebar
+          household={household}
+          availableHouseholds={availableHouseholds}
+          onSelectHousehold={onSelectHousehold}
+          currentUser={currentUser}
+          activeNav={activeNav}
+          onNavigate={handleNavClick}
+          onOpenPrivacy={() => setPrivacyModalOpen(true)}
+          onOpenSecurity={() => setSecurityModalOpen(true)}
+          onOpenLeaveHousehold={() => {
+            setLeaveError(null)
+            setLeaveModalOpen(true)
+          }}
+          onSignOut={onSignOut}
+          isExpanded={isSidebarExpanded}
+          isTabletOverlay={viewportMode === 'tablet'}
+          onToggleExpand={handleToggleSidebar}
+        />
+      )}
 
       {/* Main Workspace Area */}
-      <div className="admin-main">
-        {/* Top Header Bar */}
-        <header className="admin-topbar">
-          <div className="topbar-left">
-            {/* Mobile Navigation Drawer Toggle */}
+      <div className="admin-main" ref={mainContainerRef}>
+        {/* Mobile 56px Top Bar (<768px only) */}
+        {viewportMode === 'mobile' && (
+          <header className="admin-mobile-topbar">
             <button
               ref={mobileToggleRef}
               type="button"
               className="mobile-nav-toggle"
               aria-label="Open navigation menu"
               aria-expanded={mobileDrawerOpen}
-              aria-controls="mobile-nav-drawer"
+              aria-controls="bw-mobile-nav-drawer"
               onClick={() => setMobileDrawerOpen(true)}
             >
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                <path
-                  fillRule="evenodd"
-                  d="M3 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1z"
-                  clipRule="evenodd"
-                />
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6" />
+                <line x1="3" y1="12" x2="21" y2="12" />
+                <line x1="3" y1="18" x2="21" y2="18" />
               </svg>
             </button>
+            <span className="admin-mobile-title">{resolvedPageTitle}</span>
+            <span className="admin-mobile-household" title={household.name}>
+              {household.name}
+            </span>
+          </header>
+        )}
 
-            {/* Household Context / Selector */}
-            <div className="topbar-household-badge" ref={householdMenuRef}>
-              <span className="household-pill">Household</span>
-              {hasMultipleHouseholds ? (
-                <div style={{ position: 'relative' }}>
-                  <button
-                    type="button"
-                    className="household-name-display household-selector-btn"
-                    onClick={() => setHouseholdMenuOpen((prev) => !prev)}
-                    aria-expanded={householdMenuOpen}
-                    aria-haspopup="true"
-                    aria-label={`Current household: ${household.name}. Switch household`}
-                  >
-                    <span className="household-name-text">{household.name}</span>
-                    <span className="dropdown-caret" aria-hidden="true">▼</span>
-                  </button>
-
-                  {householdMenuOpen && (
-                    <div
-                      className="account-dropdown household-dropdown-menu"
-                      role="menu"
-                      aria-label="Switch household"
-                    >
-                      <div className="dropdown-user-info">
-                        <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-ink-muted)' }}>
-                          Switch household
-                        </div>
-                      </div>
-                      {availableHouseholds.map((h) => (
-                        <button
-                          key={h.id}
-                          type="button"
-                          className="dropdown-item"
-                          role="menuitem"
-                          aria-current={h.id === household.id ? 'true' : undefined}
-                          onClick={() => {
-                            setHouseholdMenuOpen(false)
-                            if (h.id !== household.id && onSelectHousehold) {
-                              setIsSwitchingHousehold(true)
-                              onSelectHousehold(h.id)
-                            }
-                          }}
-                          style={{
-                            fontWeight: h.id === household.id ? 600 : 400,
-                            color: h.id === household.id ? 'var(--color-forest-700)' : 'inherit',
-                            backgroundColor: h.id === household.id ? 'var(--color-forest-50)' : 'transparent',
-                          }}
-                        >
-                          {h.name} {h.id === household.id && '✓'}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <span className="household-name-display">{household.name}</span>
-              )}
-            </div>
-          </div>
-
-          {/* Account Menu */}
-          <div className="topbar-account-menu" ref={accountMenuRef}>
-            <button
-              type="button"
-              className="account-menu-trigger"
-              onClick={() => setAccountMenuOpen((prev) => !prev)}
-              aria-expanded={accountMenuOpen}
-              aria-haspopup="true"
-              aria-label={`Account options for ${currentUser.displayName}`}
-            >
-              <span className="account-avatar-initials" aria-hidden="true">
-                {getInitials(currentUser.displayName)}
-              </span>
-              <span className="account-trigger-name">{currentUser.displayName}</span>
-              <span className="dropdown-caret" aria-hidden="true">▼</span>
-            </button>
-
-            {accountMenuOpen && (
-              <div className="account-dropdown" role="menu">
-                <div className="dropdown-user-info">
-                  <div className="dropdown-user-name">{currentUser.displayName}</div>
-                  <div className="dropdown-user-role">{roleDisplay}</div>
-                </div>
-                <button
-                  type="button"
-                  className="dropdown-item"
-                  role="menuitem"
-                  onClick={() => {
-                    setAccountMenuOpen(false)
-                    setSecurityModalOpen(true)
-                  }}
-                >
-                  Account security
-                </button>
-                <button
-                  type="button"
-                  className="dropdown-item"
-                  role="menuitem"
-                  onClick={() => {
-                    setAccountMenuOpen(false)
-                    setPrivacyModalOpen(true)
-                  }}
-                >
-                  Household privacy
-                </button>
-                <button
-                  type="button"
-                  className="dropdown-item dropdown-item-danger"
-                  role="menuitem"
-                  onClick={() => {
-                    setAccountMenuOpen(false)
-                    setLeaveError(null)
-                    setLeaveModalOpen(true)
-                  }}
-                >
-                  Leave household
-                </button>
-                <button
-                  type="button"
-                  className="dropdown-item"
-                  role="menuitem"
-                  onClick={handleSignOut}
-                >
-                  Sign out
-                </button>
-              </div>
-            )}
-          </div>
-        </header>
-
-        {/* Page Content */}
         <main id="household-main-content" className="admin-content" tabIndex={-1}>
           {isSwitchingHousehold ? (
             <div
@@ -418,10 +293,7 @@ export function HouseholdShell({
           ) : (
             <>
               {isFixture && (
-                <div
-                  className="fixture-badge-banner"
-                  role="status"
-                >
+                <div className="fixture-badge-banner" role="status">
                   <strong>Development inspection:</strong> {fixtureNoticeText}
                 </div>
               )}
@@ -432,136 +304,29 @@ export function HouseholdShell({
         </main>
       </div>
 
-      {/* Mobile Drawer (Accessible Dialog) */}
-      {mobileDrawerOpen && (
-        <div
-          role="dialog"
-          id="mobile-nav-drawer"
-          aria-modal="true"
-          aria-label="Navigation drawer"
-          className="mobile-drawer-overlay"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setMobileDrawerOpen(false)
-              mobileToggleRef.current?.focus()
-            }
+      {/* Mobile Drawer (<768px only) */}
+      {viewportMode === 'mobile' && (
+        <DualRailSidebar
+          household={household}
+          availableHouseholds={availableHouseholds}
+          onSelectHousehold={onSelectHousehold}
+          currentUser={currentUser}
+          activeNav={activeNav}
+          onNavigate={handleNavClick}
+          onOpenPrivacy={() => setPrivacyModalOpen(true)}
+          onOpenSecurity={() => setSecurityModalOpen(true)}
+          onOpenLeaveHousehold={() => {
+            setLeaveError(null)
+            setLeaveModalOpen(true)
           }}
-        >
-          <div
-            ref={drawerRef}
-            className="mobile-drawer-panel"
-            tabIndex={-1}
-          >
-            <div className="mobile-drawer-header">
-              <div className="sidebar-brand" style={{ marginBottom: 0 }}>
-                <span className="sidebar-wordmark">BreatheWise</span>
-              </div>
-              <button
-                type="button"
-                className="inline-action-btn mobile-drawer-close"
-                onClick={() => {
-                  setMobileDrawerOpen(false)
-                  mobileToggleRef.current?.focus()
-                }}
-                aria-label="Close navigation"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="mobile-drawer-context">
-              <span className="household-pill">Household</span>
-              <div className="mobile-drawer-hh-name">{household.name}</div>
-              <div className="mobile-drawer-role">{roleDisplay}</div>
-            </div>
-
-            <nav className="mobile-drawer-nav" aria-label="Mobile navigation">
-              <button
-                type="button"
-                className={`nav-link ${activeNav === 'overview' ? 'active' : ''}`}
-                onClick={() => handleNavClick()}
-              >
-                Overview
-              </button>
-              <button
-                type="button"
-                className={`nav-link ${activeNav === 'activities' ? 'active' : ''}`}
-                onClick={() => {
-                  setMobileDrawerOpen(false)
-                  onNavigate('/activities')
-                }}
-              >
-                Activities
-              </button>
-              <button
-                type="button"
-                className={`nav-link ${activeNav === 'conversation' ? 'active' : ''}`}
-                onClick={() => {
-                  setMobileDrawerOpen(false)
-                  onNavigate('/assistant/conversation')
-                }}
-              >
-                Conversation
-              </button>
-              <button
-                type="button"
-                className={`nav-link ${activeNav === 'tools' ? 'active' : ''}`}
-                onClick={() => {
-                  setMobileDrawerOpen(false)
-                  onNavigate('/assistant/tools')
-                }}
-              >
-                Assistant tools
-              </button>
-              <button
-                type="button"
-                className="nav-link"
-                onClick={() => handleNavClick(currentUser.role === 'administrator' ? 'members-heading' : 'member-directory-heading')}
-              >
-                Members & Access
-              </button>
-              <button
-                type="button"
-                className="nav-link"
-                onClick={() => handleNavClick('managed-profiles-heading')}
-              >
-                Managed Profiles
-              </button>
-              <button
-                type="button"
-                className="nav-link"
-                onClick={() => {
-                  setMobileDrawerOpen(false)
-                  setPrivacyModalOpen(true)
-                }}
-              >
-                Household Privacy
-              </button>
-            </nav>
-
-            <div className="mobile-drawer-footer">
-              <button
-                type="button"
-                className="submit-btn"
-                style={{ width: '100%', marginBottom: '0.5rem', fontSize: '0.8125rem' }}
-                onClick={() => {
-                  setMobileDrawerOpen(false)
-                  setSecurityModalOpen(true)
-                }}
-              >
-                Account Security
-              </button>
-              <button
-                type="button"
-                className="inline-action-btn"
-                style={{ width: '100%', textAlign: 'center', fontSize: '0.8125rem' }}
-                onClick={handleSignOut}
-              >
-                Sign out
-              </button>
-            </div>
-          </div>
-        </div>
+          onSignOut={onSignOut}
+          isDrawerOnly={true}
+          isOpen={mobileDrawerOpen}
+          onClose={() => {
+            setMobileDrawerOpen(false)
+            requestAnimationFrame(() => mobileToggleRef.current?.focus())
+          }}
+        />
       )}
 
       {/* Account Security Modal */}
@@ -570,7 +335,8 @@ export function HouseholdShell({
         onClose={() => setSecurityModalOpen(false)}
         onSignOutAllComplete={() => {
           setSecurityModalOpen(false)
-          onNavigate('/login')
+          if (onSignOut) onSignOut()
+          else onNavigate('/login')
         }}
       />
 
@@ -588,67 +354,23 @@ export function HouseholdShell({
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="leave-modal-title"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 36, 29, 0.45)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1rem',
-            zIndex: 100,
-          }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !isLeaving) setLeaveModalOpen(false)
-          }}
+          aria-label="Confirm Leaving Household"
+          className="modal-overlay"
         >
-          <div
-            style={{
-              backgroundColor: 'var(--color-warm-surface)',
-              borderRadius: '8px',
-              maxWidth: '440px',
-              width: '100%',
-              padding: '1.5rem',
-              boxShadow: '0 10px 25px rgba(0, 0, 0, 0.1)',
-            }}
-          >
-            <h2
-              id="leave-modal-title"
-              style={{
-                margin: '0 0 0.5rem 0',
-                fontSize: '1.25rem',
-                color: 'var(--color-ink-primary)',
-              }}
-            >
-              Leave {household.name}?
-            </h2>
-            <p
-              style={{
-                margin: '0 0 1rem 0',
-                fontSize: '0.875rem',
-                color: 'var(--color-ink-secondary)',
-                lineHeight: 1.5,
-              }}
-            >
-              You will forfeit access to this household’s plans, member directory, and shared
-              activities. Your account and personal credentials remain intact.
+          <div className="modal-card">
+            <h3 className="modal-title">Leave Household</h3>
+            <p className="modal-desc">
+              Are you sure you want to leave <strong>{household.name}</strong>?
             </p>
-
             {leaveError && (
-              <div
-                className="status-banner status-banner-error"
-                role="alert"
-                style={{ marginBottom: '1rem' }}
-              >
+              <div className="status-banner status-banner-error" role="alert">
                 <span>{leaveError}</span>
               </div>
             )}
-
-            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+            <div className="modal-actions">
               <button
                 type="button"
-                className="inline-action-btn"
+                className="action-btn secondary-btn"
                 onClick={() => setLeaveModalOpen(false)}
                 disabled={isLeaving}
               >
@@ -656,35 +378,11 @@ export function HouseholdShell({
               </button>
               <button
                 type="button"
-                className="submit-btn"
-                style={{
-                  backgroundColor: '#b91c1c',
-                  borderColor: '#b91c1c',
-                  width: 'auto',
-                  padding: '0.5rem 1rem',
-                }}
+                className="action-btn danger-btn"
+                onClick={handleConfirmLeave}
                 disabled={isLeaving}
-                onClick={async () => {
-                  setIsLeaving(true)
-                  setLeaveError(null)
-                  try {
-                    await leaveHousehold(household.id)
-                    setLeaveModalOpen(false)
-                    if (onHouseholdLeaveSuccess) {
-                      onHouseholdLeaveSuccess()
-                    } else {
-                      onNavigate('/onboarding/household')
-                    }
-                  } catch (err: unknown) {
-                    setLeaveError(
-                      err instanceof Error ? err.message : 'Unable to leave household.'
-                    )
-                  } finally {
-                    setIsLeaving(false)
-                  }
-                }}
               >
-                {isLeaving ? 'Leaving...' : 'Confirm Leave'}
+                {isLeaving ? 'Leaving...' : 'Yes, leave household'}
               </button>
             </div>
           </div>

@@ -57,12 +57,26 @@ from app.ai.workflow_service import WorkflowService, ensure_utc
 from app.modules.identity.models import User
 from app.modules.planner.service import ActivityService
 
+_CONFIRM_CORE = (
+    r"(?:yes|yeah|yep|yup|sure|ok|okay|confirm|save|save that|save it|"
+    r"yes,?\s+save that|yes,?\s+save it|yes,?\s+please(?:\s+save(?:\s+(?:it|that))?)?|"
+    r"yes,?\s+go ahead|yes,?\s+do it|yes,?\s+confirm|go ahead|do it|"
+    r"please save(?:\s+(?:it|that))?|confirm(?:\s*(?:&|and)\s*save)?|looks good|sounds good)"
+)
 _CONFIRM_RE = re.compile(
-    r"^(yes|yeah|yep|yup|sure|ok|okay|confirm|save|save that|yes,?\s+save that|go ahead|do it|please save)\.?$",
+    rf"^(?:{_CONFIRM_CORE}|done)\.?$",
+    re.IGNORECASE,
+)
+_NO_PENDING_CONFIRM_RE = re.compile(
+    rf"^{_CONFIRM_CORE}\.?$",
+    re.IGNORECASE,
+)
+_UNCERTAIN_CONFIRM_RE = re.compile(
+    r"^(yes|yeah|yep|sure|ok|okay|confirm|save)\?$",
     re.IGNORECASE,
 )
 _REJECT_RE = re.compile(
-    r"^(no|nope|nah|discard|discard that|no,?\s+discard that|cancel|cancel that|never mind|nevermind|don't save|do not save)\.?$",
+    r"^(no|nope|nah|discard|discard that|no,?\s+discard that|cancel|cancel that|never mind|nevermind|don't save|do not save|don't save it|do not save it|not now|don't do it|do not do it|don't do it yet|leave it|skip|skip that)\.?$",
     re.IGNORECASE,
 )
 
@@ -196,6 +210,10 @@ def _record_turn_pair(
     )
     db.add(user_turn)
     db.add(assistant_turn)
+    if response.result_kind in ("awaiting_confirmation", "clarify") and workflow_id is not None:
+        conv.active_workflow_id = workflow_id
+    elif response.result_kind in ("applied", "rejected"):
+        conv.active_workflow_id = None
     now = utc_now()
     conv.last_interaction_at = now
     conv.expires_at = now + timedelta(seconds=settings.ASSISTANT_CONVERSATION_EXPIRY_SECONDS)
@@ -280,6 +298,23 @@ async def execute_finalized_turn(
     # 3a. Direct confirmation / rejection of exact pending proposal
     if active_wf and pending_prop:
         normalized = payload.text.strip()
+        if _UNCERTAIN_CONFIRM_RE.match(normalized):
+            msg = "Would you like me to save this change, or discard it?"
+            resp = ConversationTurnResponse(
+                result_kind="clarify",
+                conversation_id=conv.id,
+                turn_id=payload.turn_id,
+                revision=conv.revision,
+                ask_before_saving=conv.ask_before_saving,
+                display_text=msg,
+                speakable_text=msg,
+                workflow_id=active_wf.id,
+                workflow_revision=active_wf.revision,
+                proposal_id=pending_prop.id,
+            )
+            _record_turn_pair(db, conv, payload.turn_id, payload.text, resp, active_wf.id)
+            return resp
+
         if _CONFIRM_RE.match(normalized):
             apply_res = WorkflowService.apply_proposal(
                 db=db,
@@ -328,7 +363,7 @@ async def execute_finalized_turn(
                 display_text=rej_res.message,
                 speakable_text=speech.text,
                 workflow_id=active_wf.id,
-                workflow_revision=rej_res.workflow_revision,
+                workflow_revision=getattr(rej_res, "workflow_revision", active_wf.revision),
                 proposal_id=pending_prop.id,
             )
             _record_turn_pair(db, conv, payload.turn_id, payload.text, resp, active_wf.id)
@@ -367,6 +402,20 @@ async def execute_finalized_turn(
             service=interpretation_service,
         )
     else:
+        if not pending_prop and _NO_PENDING_CONFIRM_RE.match(payload.text.strip()):
+            msg = "There's nothing waiting to be saved right now. Tell me what you'd like to plan or change."
+            resp = ConversationTurnResponse(
+                result_kind="no_action",
+                conversation_id=conv.id,
+                turn_id=payload.turn_id,
+                revision=conv.revision,
+                ask_before_saving=conv.ask_before_saving,
+                display_text=msg,
+                speakable_text=msg,
+            )
+            _record_turn_pair(db, conv, payload.turn_id, payload.text, resp, None)
+            return resp
+
         outcome = await interpret_user_request(
             household_id=household_id,
             payload=InterpretationRequestPayload(
@@ -378,6 +427,22 @@ async def execute_finalized_turn(
             _=None,
             db=db,
             service=interpretation_service,
+        )
+
+    # Supersede the previous pending proposal if the user revised it (e.g. "Yes, but make it 8 AM")
+    if (
+        active_wf
+        and pending_prop
+        and isinstance(outcome, AssistantProposeResponse)
+        and outcome.proposal_id != pending_prop.id
+    ):
+        WorkflowService.reject_proposal(
+            db=db,
+            household_id=household_id,
+            proposal_id=pending_prop.id,
+            actor=actor,
+            expected_revision=active_wf.revision,
+            reason="Superseded by revised proposal in conversation",
         )
 
     # 4. Re-read session state immediately before policy/application

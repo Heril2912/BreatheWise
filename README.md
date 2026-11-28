@@ -179,3 +179,7 @@ npm run build
 ## Architecture & Decision Record
 
 See [docs/decisions/0001_initial_development_foundation.md](docs/decisions/0001_initial_development_foundation.md) for architectural records regarding Docker Compose PostgreSQL 16 Alpine, native frontend/backend execution, and dependency management decisions.
+
+## Third-Party Attributions
+
+- **Speaking Orb** (`frontend/src/vendor/speaking-orb/speaking-orb.js`): Copyright (c) 2026 Ship Notes, licensed under the MIT License ([LICENSE.txt](frontend/src/vendor/speaking-orb/LICENSE.txt)).

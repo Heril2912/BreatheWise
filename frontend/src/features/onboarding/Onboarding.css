@@ -1,31 +1,111 @@
+/* ==========================================================================
+   BreatheWise Onboarding Styles — Dark Techie Direction
+   - Photo banner at top (#hero-home-window.jpg or dark scrim)
+   - Choice cards with dark surfaces (#24262A), thin borders (#3A3D43),
+     soft accent glow + slight lift on hover
+   - Status banners and token review forms
+   ========================================================================== */
+
+.onboarding-photo-banner {
+  position: relative;
+  width: 100%;
+  height: 180px;
+  overflow: hidden;
+  border-radius: 12px;
+  margin-bottom: 1.75rem;
+  border: 1px solid var(--bw-color-border, #3A3D43);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.onboarding-banner-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.onboarding-banner-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    rgba(10, 15, 13, 0.95) 0%,
+    rgba(10, 15, 13, 0.5) 50%,
+    rgba(10, 15, 13, 0.2) 100%
+  );
+  pointer-events: none;
+}
+
+.onboarding-banner-content {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 1.25rem 1.5rem;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.onboarding-banner-tag {
+  font-family: var(--bw-font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--bw-color-primary, #FFC928);
+  font-weight: 600;
+}
+
+.onboarding-banner-title {
+  font-family: var(--bw-font-sans);
+  font-size: 1.25rem;
+  font-weight: 400;
+  color: #F2F4F1;
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+.onboarding-choice-content {
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
 .choice-cards {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
-  margin: 1.75rem 0;
+  margin: 1.5rem 0 0 0;
 }
 
 .choice-card {
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   text-align: left;
-  padding: 1.375rem 1.25rem;
-  background-color: var(--color-warm-surface);
-  border: 1px solid var(--color-warm-border);
-  border-radius: 8px;
+  min-height: 165px;
+  padding: 2rem;
+  background-color: var(--bw-color-surface, #24262A);
+  border: 1px solid var(--bw-color-border, #3A3D43);
+  border-radius: 12px;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
   width: 100%;
+  color: var(--bw-color-text, #F2F4F1);
+  box-sizing: border-box;
 }
 
 .choice-card:hover {
-  border-color: var(--color-forest-600);
-  background-color: #ffffff;
-  box-shadow: 0 3px 8px rgba(15, 36, 29, 0.06);
+  border-color: var(--bw-color-primary, #FFC928);
+  background-color: var(--bw-color-raised, #2C2F34);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 20px rgba(255, 201, 40, 0.12);
 }
 
 .choice-card:focus-visible {
-  outline: 2px solid var(--focus-border);
+  outline: 2px solid var(--bw-color-primary, #FFC928);
   outline-offset: 2px;
 }
 
@@ -33,66 +113,70 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 0.375rem;
+  margin-bottom: 0.75rem;
 }
 
 .choice-card-title {
-  font-size: 1.0625rem;
-  font-weight: 600;
-  color: var(--color-ink-primary);
+  font-size: 1.5rem;
+  font-weight: 500;
+  color: #F2F4F1;
+  letter-spacing: -0.01em;
 }
 
 .choice-card-arrow {
-  color: var(--color-forest-700);
+  color: var(--bw-color-primary, #FFC928);
   font-weight: 600;
-  font-size: 1.125rem;
-  transition: transform var(--transition-fast);
+  font-size: 1.5rem;
+  transition: transform 0.2s ease;
+  line-height: 1;
 }
 
 .choice-card:hover .choice-card-arrow {
-  transform: translateX(3px);
+  transform: translateX(4px);
 }
 
 .choice-card-desc {
-  font-size: 0.875rem;
-  line-height: 1.5;
-  color: var(--color-ink-secondary);
+  font-size: 1.05rem;
+  line-height: 1.6;
+  color: var(--bw-color-text-muted, #B4B8B2);
   margin: 0;
 }
 
 .onboarding-info-banner {
-  padding: 0.75rem 0.875rem;
-  background-color: var(--color-warm-muted);
-  border: 1px solid var(--color-warm-border);
-  border-radius: 6px;
+  padding: 0.875rem 1rem;
+  background-color: var(--bw-color-surface, #24262A);
+  border: 1px solid var(--bw-color-border, #3A3D43);
+  border-left: 3px solid var(--bw-color-primary, #FFC928);
+  border-radius: 8px;
   font-size: 0.8125rem;
-  line-height: 1.45;
-  color: var(--color-ink-secondary);
+  line-height: 1.5;
+  color: var(--bw-color-text-muted, #B4B8B2);
   margin-bottom: 1.25rem;
 }
 
 .invitation-preview-panel {
-  background-color: var(--color-warm-surface);
-  border: 1px solid var(--color-warm-border);
-  border-radius: 8px;
-  padding: 1.25rem;
+  background-color: var(--bw-color-surface, #24262A);
+  border: 1px solid var(--bw-color-border, #3A3D43);
+  border-radius: 12px;
+  padding: 1.35rem;
   margin: 1.25rem 0;
 }
 
 .invitation-preview-header {
-  font-size: 0.75rem;
+  font-family: var(--bw-font-mono);
+  font-size: 0.6875rem;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--color-ink-muted);
+  letter-spacing: 0.1em;
+  color: var(--bw-color-primary, #FFC928);
   margin-bottom: 0.5rem;
 }
 
 .invitation-household-name {
   font-size: 1.25rem;
-  font-weight: 600;
-  color: var(--color-forest-900);
-  margin-bottom: 0.375rem;
+  font-weight: 500;
+  color: #F2F4F1;
+  margin-bottom: 0.5rem;
 }
 
 .invitation-meta-row {
@@ -100,17 +184,17 @@
   align-items: center;
   gap: 0.5rem;
   font-size: 0.875rem;
-  color: var(--color-ink-secondary);
-  margin-bottom: 0.25rem;
+  color: var(--bw-color-text-muted, #B4B8B2);
+  margin-bottom: 0.35rem;
 }
 
 .invitation-sharing-note {
   font-size: 0.8125rem;
-  color: var(--color-ink-muted);
-  line-height: 1.4;
-  margin-top: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--color-warm-border);
+  color: var(--bw-color-text-muted, #B4B8B2);
+  line-height: 1.45;
+  margin-top: 0.875rem;
+  padding-top: 0.875rem;
+  border-top: 1px solid var(--bw-color-border, #3A3D43);
 }
 
 .invitation-button-row {
@@ -120,52 +204,146 @@
 }
 
 .completion-panel {
-  padding: 1.25rem;
-  border-radius: 8px;
-  background-color: var(--color-forest-50);
-  border: 1px solid var(--color-forest-100);
+  padding: 1.35rem;
+  border-radius: 12px;
+  background-color: rgba(61, 220, 151, 0.08);
+  border: 1px solid rgba(61, 220, 151, 0.3);
   margin-bottom: 1.5rem;
 }
 
 .completion-title {
-  font-size: 1.0625rem;
-  font-weight: 600;
-  color: var(--color-forest-900);
+  font-size: 1.125rem;
+  font-weight: 500;
+  color: var(--bw-color-primary, #FFC928);
   margin: 0 0 0.5rem 0;
 }
 
 .completion-desc {
   font-size: 0.875rem;
   line-height: 1.5;
-  color: var(--color-forest-700);
+  color: var(--bw-color-text, #F2F4F1);
   margin: 0;
 }
 
-/* Select element styling */
+/* Select element styling for dark theme */
 .select-input {
   width: 100%;
-  height: 2.75rem;
+  height: 2.875rem;
   padding: 0 2.25rem 0 0.875rem;
-  font-family: inherit;
+  font-family: var(--bw-font-sans);
   font-size: 0.9375rem;
-  color: var(--color-ink-primary);
-  background-color: var(--color-warm-surface);
-  border: 1px solid var(--color-warm-border);
-  border-radius: 6px;
-  cursor: pointer;
+  color: var(--bw-color-text, #F2F4F1);
+  background-color: var(--bw-color-bg, #1C1D20);
+  border: 1px solid var(--bw-color-border, #3A3D43);
+  border-radius: 8px;
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%234a5c53' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239AA7A0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 0.75rem center;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-}
-
-.select-input:hover {
-  border-color: var(--color-warm-border-hover);
+  background-size: 1rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .select-input:focus {
   outline: none;
-  border-color: var(--focus-border);
-  box-shadow: var(--focus-ring);
+  border-color: var(--bw-color-primary, #FFC928);
+  box-shadow: 0 0 0 3px rgba(61, 220, 151, 0.2);
+}
+
+.select-input.has-error {
+  border-color: var(--bw-color-error, #FF8A8A);
+}
+
+/* Sidebar additions & dark techie overrides for Household Shell */
+.admin-sidebar--collapsed {
+  width: 68px !important;
+  padding: 1.75rem 0.75rem !important;
+}
+
+.admin-sidebar--collapsed .nav-link {
+  justify-content: center;
+  padding: 0.75rem 0 !important;
+}
+
+.sidebar-collapse-btn {
+  background: transparent;
+  border: 1px solid var(--bw-color-border, #3A3D43);
+  color: var(--bw-color-text-muted, #B4B8B2);
+  border-radius: 6px;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 0.75rem;
+  transition: all 0.15s ease;
+  margin-left: auto;
+}
+
+.sidebar-collapse-btn:hover {
+  background: var(--bw-color-raised, #2C2F34);
+  color: var(--bw-color-text, #F2F4F1);
+  border-color: var(--bw-color-primary, #FFC928);
+}
+
+.sidebar-brand-inner {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.sidebar-nav-section-title {
+  font-family: var(--bw-font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.1em;
+  color: var(--bw-color-text-muted, #B4B8B2);
+  padding: 0.5rem 0.5rem 0.25rem 0.5rem;
+}
+
+.nav-link-icon {
+  font-size: 1rem;
+  width: 1.25rem;
+  display: inline-flex;
+  justify-content: center;
+  color: inherit;
+}
+
+.nav-link-label-with-tag {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.nav-chip {
+  font-family: var(--bw-font-mono);
+  font-size: 0.625rem;
+  letter-spacing: 0.08em;
+  padding: 0.15rem 0.35rem;
+  border-radius: 4px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.nav-chip-planner {
+  background: rgba(180, 163, 245, 0.2);
+  color: #FFC928;
+}
+
+.nav-chip-journeys {
+  background: rgba(242, 196, 109, 0.2);
+  color: #FFC928;
+}
+
+.nav-chip-homeair {
+  background: rgba(127, 227, 184, 0.2);
+  color: #FFC928;
+}
+
+.sidebar-footer-role-dot {
+  text-align: center;
+  color: var(--bw-color-primary, #FFC928);
+  font-size: 1.25rem;
 }

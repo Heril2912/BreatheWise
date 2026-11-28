@@ -123,9 +123,21 @@ export interface UpdateActivityPreview {
   evidence: InterpretationEvidence[]
 }
 
+export interface CancelActivityPreview {
+  operation: 'cancel_activity'
+  target_activity_id: string
+  target_version: number
+  activity_title: string
+  previous_status: ActivityStatus
+  reason?: string | null
+  evidence: InterpretationEvidence[]
+  raw_time_expression?: string | null
+}
+
 export type ValidatedPreviewOperation =
   | CreateActivityPreview
   | UpdateActivityPreview
+  | CancelActivityPreview
   | ReportProgressPreview
   | CorrectProgressPreview
   | CompleteActivityPreview
@@ -740,7 +752,7 @@ export interface ConversationTurnResponse {
 
 export async function startOrResumeConversationSession(
   householdId: string,
-  payload: { timezone?: string; resume_existing?: boolean } = {},
+  payload: { timezone?: string; resume_existing?: boolean; ask_before_saving?: boolean } = {},
   signal?: AbortSignal
 ): Promise<ConversationSessionOut> {
   return apiClient<ConversationSessionOut>(
@@ -863,8 +875,10 @@ export interface ManualCreateActivityPayload {
   description?: string | null
   location?: string | null
   subject_type?: SubjectType
+  subject_child_id?: string | null
   scheduled_date?: string | null
   scheduled_start?: string | null
+  scheduled_end?: string | null
 }
 
 export interface ManualUpdateActivityPayload {
@@ -875,6 +889,7 @@ export interface ManualUpdateActivityPayload {
   status?: ActivityStatus
   scheduled_date?: string | null
   scheduled_start?: string | null
+  scheduled_end?: string | null
   clear_fields?: string[]
 }
 

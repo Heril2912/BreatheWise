@@ -937,6 +937,7 @@ def start_or_resume_conversation_session(
         actor_id=actor.id,
         timezone=payload.timezone,
         resume_existing=payload.resume_existing,
+        ask_before_saving=payload.ask_before_saving,
     )
     db.commit()
     return result
@@ -1210,6 +1211,7 @@ def start_or_resume_conversation_session(
         actor_id=actor.id,
         timezone=payload.timezone,
         resume_existing=payload.resume_existing,
+        ask_before_saving=payload.ask_before_saving,
     )
     db.commit()
     return result

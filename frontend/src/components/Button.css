@@ -1,0 +1,216 @@
+/* Liquid Fill Button Styles (v2 Flat Level Surface — Step 2F-09 Palette) */
+.bw-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--bw-radius-pill, 9999px);
+  cursor: pointer;
+  text-decoration: none;
+  font-family: var(--bw-font-sans);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  outline: none;
+  overflow: hidden;
+  user-select: none;
+  isolation: isolate;
+  transition: transform 150ms ease, opacity 200ms ease, border-color 280ms ease, box-shadow 280ms ease;
+  box-sizing: border-box;
+}
+
+.bw-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.bw-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.bw-btn:focus-visible {
+  outline: 2px solid var(--bw-color-primary, #FFC928);
+  outline-offset: 2px;
+}
+
+/* Liquid fill level container */
+.bw-btn-liquid-container {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Flat rising liquid fill sheet */
+.bw-btn-liquid-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  transform: translateY(100%);
+  transition: transform 320ms cubic-bezier(0.4, 0, 0.2, 1);
+  pointer-events: none;
+}
+
+/* Label Layers */
+.bw-btn-content {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+}
+
+/* Base (bottom) label: visible before liquid rises */
+.bw-btn-label-base {
+  position: relative;
+  z-index: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* Overlay (top) label: clipped cleanly to the rising flat liquid level */
+.bw-btn-label-clipped {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: none;
+  clip-path: inset(100% 0 0 0);
+  transition: clip-path 320ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* --- VARIANT 1: PRIMARY --- */
+/* Rest: #2C2F34 background, 1px #FFC928 border, #FFC928 label (8.72:1 contrast on #2C2F34) */
+.bw-btn-liquid-primary {
+  background-color: var(--bw-color-surface-raised, #2C2F34);
+  border: 1px solid var(--bw-color-primary, #FFC928);
+}
+
+.bw-btn-liquid-primary .bw-btn-label-base {
+  color: var(--bw-color-primary, #FFC928);
+  font-weight: 600;
+}
+
+.bw-btn-liquid-primary .bw-btn-liquid-sheet {
+  background-color: var(--bw-color-primary, #FFC928);
+}
+
+.bw-btn-liquid-primary .bw-btn-label-clipped {
+  color: var(--bw-color-primary-text, #1C1D20);
+  font-weight: 600;
+}
+
+/* Hover & Focus-Visible: Level rises smoothly to top */
+.bw-btn-liquid-primary:hover:not(:disabled) .bw-btn-liquid-sheet,
+.bw-btn-liquid-primary:focus-visible:not(:disabled) .bw-btn-liquid-sheet {
+  transform: translateY(0%);
+}
+
+.bw-btn-liquid-primary:hover:not(:disabled) .bw-btn-label-clipped,
+.bw-btn-liquid-primary:focus-visible:not(:disabled) .bw-btn-label-clipped {
+  clip-path: inset(0 0 0 0);
+}
+
+.bw-btn-liquid-primary:hover:not(:disabled),
+.bw-btn-liquid-primary:focus-visible:not(:disabled) {
+  border-color: var(--bw-color-primary-hover, #FFD65C);
+  box-shadow: 0 0 16px rgba(255, 201, 40, 0.25);
+}
+
+/* --- VARIANT 2: SECONDARY --- */
+/* Rest: flat raised surface #2C2F34 with subtle border #3A3D43, light text #F2F4F1 */
+.bw-btn-liquid-secondary {
+  background-color: var(--bw-color-surface-raised, #2C2F34);
+  border: 1px solid var(--bw-color-border, #3A3D43);
+}
+
+.bw-btn-liquid-secondary .bw-btn-label-base {
+  color: var(--bw-color-text, #F2F4F1);
+  font-weight: 500;
+}
+
+.bw-btn-liquid-secondary .bw-btn-liquid-sheet {
+  background-color: var(--bw-color-text, #F2F4F1);
+}
+
+.bw-btn-liquid-secondary .bw-btn-label-clipped {
+  color: var(--bw-color-text-inverse, #1C1D20);
+  font-weight: 600;
+}
+
+.bw-btn-liquid-secondary:hover:not(:disabled) .bw-btn-liquid-sheet,
+.bw-btn-liquid-secondary:focus-visible:not(:disabled) .bw-btn-liquid-sheet {
+  transform: translateY(0%);
+}
+
+.bw-btn-liquid-secondary:hover:not(:disabled) .bw-btn-label-clipped,
+.bw-btn-liquid-secondary:focus-visible:not(:disabled) .bw-btn-label-clipped {
+  clip-path: inset(0 0 0 0);
+}
+
+.bw-btn-liquid-secondary:hover:not(:disabled),
+.bw-btn-liquid-secondary:focus-visible:not(:disabled) {
+  border-color: var(--bw-color-text, #F2F4F1);
+  box-shadow: 0 0 14px rgba(242, 244, 241, 0.15);
+}
+
+/* --- VARIANT 3: OVERLAY GLASS --- */
+.bw-btn-overlay {
+  background-color: var(--bw-color-overlay-btn, rgba(28, 29, 32, 0.45));
+  color: var(--bw-color-text, #F2F4F1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.bw-btn-overlay:hover:not(:disabled) {
+  background-color: var(--bw-color-overlay-btn-hover, rgba(28, 29, 32, 0.65));
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+/* --- VARIANT 4: GHOST --- */
+.bw-btn-ghost {
+  background-color: transparent;
+  color: var(--bw-color-text-muted, #B4B8B2);
+  border: 1px solid transparent;
+}
+
+.bw-btn-ghost:hover:not(:disabled) {
+  color: var(--bw-color-text, #F2F4F1);
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+/* PREFERS-REDUCED-MOTION: Instant color switch without vertical translation */
+@media (prefers-reduced-motion: reduce) {
+  .bw-btn,
+  .bw-btn-liquid-sheet,
+  .bw-btn-label-clipped {
+    transition: none !important;
+    animation: none !important;
+    transform: none !important;
+  }
+
+  .bw-btn-liquid-primary:hover:not(:disabled) {
+    background-color: var(--bw-color-primary, #FFC928);
+  }
+  .bw-btn-liquid-primary:hover:not(:disabled) .bw-btn-label-base {
+    color: var(--bw-color-primary-text, #1C1D20);
+  }
+
+  .bw-btn-liquid-secondary:hover:not(:disabled) {
+    background-color: var(--bw-color-text, #F2F4F1);
+  }
+  .bw-btn-liquid-secondary:hover:not(:disabled) .bw-btn-label-base {
+    color: var(--bw-color-text-inverse, #1C1D20);
+  }
+}

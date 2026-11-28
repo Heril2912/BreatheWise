@@ -73,6 +73,14 @@ export function useSpeechPlayer({
   const activeAbortCtrl = useRef<AbortController | null>(null)
   const currentHouseholdRef = useRef<string>(householdId)
   const expiryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null)
+
+  const cancelBrowserSpeech = useCallback(() => {
+    utteranceRef.current = null
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+  }, [])
 
   // Coordinated single-buffer memory ownership
   const bufferRef = useRef<{
@@ -182,9 +190,10 @@ export function useSpeechPlayer({
         activeAbortCtrl.current.abort()
         activeAbortCtrl.current = null
       }
+      cancelBrowserSpeech()
       setState((prev) => (prev === 'playing' || prev === 'generating' ? 'stopped' : prev))
     }
-  }, [isRecording])
+  }, [isRecording, cancelBrowserSpeech])
 
   // Teardown / Cleanup on household switch
   useEffect(() => {
@@ -199,12 +208,13 @@ export function useSpeechPlayer({
         audioRef.current.currentTime = 0
         audioRef.current.src = ''
       }
+      cancelBrowserSpeech()
       releaseBuffer()
       setActiveSpeechId(null)
       setError(null)
       setState('idle')
     }
-  }, [householdId, releaseBuffer])
+  }, [householdId, releaseBuffer, cancelBrowserSpeech])
 
   // Cleanup on component unmount
   useEffect(() => {
@@ -213,9 +223,10 @@ export function useSpeechPlayer({
         activeAbortCtrl.current.abort()
         activeAbortCtrl.current = null
       }
+      cancelBrowserSpeech()
       releaseBuffer()
     }
-  }, [releaseBuffer])
+  }, [releaseBuffer, cancelBrowserSpeech])
 
   // Explicit Stop
   const stop = useCallback(() => {
@@ -227,12 +238,13 @@ export function useSpeechPlayer({
       audioRef.current.pause()
       audioRef.current.currentTime = 0
     }
+    cancelBrowserSpeech()
     setState('stopped')
     // If buffer expired while playing, clean up on stop
     if (bufferRef.current && Date.now() >= bufferRef.current.expiresAtMs) {
       releaseBuffer()
     }
-  }, [releaseBuffer])
+  }, [releaseBuffer, cancelBrowserSpeech])
 
   // Toggle Mute
   const toggleMute = useCallback(() => {
@@ -247,6 +259,7 @@ export function useSpeechPlayer({
           activeAbortCtrl.current.abort()
           activeAbortCtrl.current = null
         }
+        cancelBrowserSpeech()
         setState('muted')
       } else {
         // When unmuting: do NOT autoplay previously queued response
@@ -254,7 +267,7 @@ export function useSpeechPlayer({
       }
       return next
     })
-  }, [])
+  }, [cancelBrowserSpeech])
 
   // Clear Error
   const clearError = useCallback(() => {
@@ -382,6 +395,56 @@ export function useSpeechPlayer({
         if (abortCtrl.signal.aborted) {
           return
         }
+
+        // Fall back to browser Web Speech synthesis when Kokoro TTS is unavailable
+        const canFallbackToBrowserTts =
+          typeof window !== 'undefined' &&
+          'speechSynthesis' in window &&
+          typeof SpeechSynthesisUtterance !== 'undefined' &&
+          !isMutedRef.current &&
+          !isRecording &&
+          currentHouseholdRef.current === householdId &&
+          speech.text.trim().length > 0 &&
+          (!(err instanceof ApiError) ||
+            err.status === 0 ||
+            err.status === 502 ||
+            err.status === 503 ||
+            err.status === 504)
+
+        if (canFallbackToBrowserTts) {
+          try {
+            cancelBrowserSpeech()
+            const utterance = new SpeechSynthesisUtterance(speech.text)
+            utterance.rate =
+              typeof speech.speed === 'number' && Number.isFinite(speech.speed)
+                ? Math.max(0.5, Math.min(2, speech.speed))
+                : 1
+            utteranceRef.current = utterance
+            utterance.onstart = () => {
+              if (utteranceRef.current === utterance) {
+                setState('playing')
+              }
+            }
+            utterance.onend = () => {
+              if (utteranceRef.current === utterance) {
+                utteranceRef.current = null
+                setState('stopped')
+              }
+            }
+            utterance.onerror = () => {
+              if (utteranceRef.current === utterance) {
+                utteranceRef.current = null
+                setState('stopped')
+              }
+            }
+            setState('playing')
+            window.speechSynthesis.speak(utterance)
+            return
+          } catch {
+            // Fall through to standard error state if browser TTS fails
+          }
+        }
+
         let userMessage = 'Failed to generate speech audio.'
         if (err instanceof ApiError) {
           if (err.status === 503) {
@@ -406,7 +469,7 @@ export function useSpeechPlayer({
         }
       }
     },
-    [householdId, isRecording, replayWindowMs, releaseBuffer, handleExpiryTimeout]
+    [householdId, isRecording, replayWindowMs, releaseBuffer, handleExpiryTimeout, cancelBrowserSpeech]
   )
 
   // Explicit Replay helper
