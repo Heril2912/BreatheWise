@@ -25,7 +25,33 @@ from app.modules.planner.schemas import (
     SupportedOperationEnum,
 )
 
-INTERPRETATION_SCHEMA_VERSION = "2026-11-27.v6"
+INTERPRETATION_SCHEMA_VERSION = "2026-11-28.v7"
+
+
+class ActivitySettingEnum(str, Enum):
+    OUTDOOR = "outdoor"
+    INDOOR = "indoor"
+    UNKNOWN = "unknown"
+
+
+class ActivityCategoryEnum(str, Enum):
+    WALK = "walk"
+    RUN = "run"
+    CYCLING = "cycling"
+    PLAY = "play"
+    COMMUTE = "commute"
+    OTHER = "other"
+    UNKNOWN = "unknown"
+
+
+class ActivityContext(BaseModel):
+    """Bounded, validated activity context extracted alongside CRUD interpretation."""
+
+    model_config = ConfigDict(extra="forbid")
+    setting: ActivitySettingEnum = ActivitySettingEnum.UNKNOWN
+    category: ActivityCategoryEnum = ActivityCategoryEnum.UNKNOWN
+    evidence: list[str] = Field(default_factory=list, max_length=3)
+    qualifiers: dict[str, bool | str] = Field(default_factory=dict)
 
 
 class CrudFamilyEnum(str, Enum):
@@ -309,6 +335,37 @@ class RawProposeDecision(BaseModel):
     decision: Literal["propose"] = "propose"
     assistant_message: str | None = Field(default=None, max_length=500, description="Compact user-facing conversational explanation")
     operations: list[RawProposedOperation] = Field(..., min_length=1, max_length=1)
+    activity_setting: Literal["outdoor", "indoor", "unknown"] | None = Field(
+        default=None,
+        description="Optional activity setting metadata: outdoor, indoor, or unknown",
+    )
+    activity_category: str | None = Field(
+        default=None,
+        max_length=40,
+        description="Optional activity category: walk, run, cycling, play, commute, other, or unknown",
+    )
+    activity_setting_evidence: str | None = Field(
+        default=None,
+        max_length=160,
+        description="Short phrase from user input supporting activity_setting",
+    )
+
+
+def extract_activity_context(raw: RawProposeDecision) -> ActivityContext:
+    """Map flat provider context fields into bounded internal ActivityContext."""
+    try:
+        setting = ActivitySettingEnum(raw.activity_setting) if raw.activity_setting else ActivitySettingEnum.UNKNOWN
+    except ValueError:
+        setting = ActivitySettingEnum.UNKNOWN
+
+    try:
+        cat_str = (raw.activity_category or "").strip().lower()
+        category = ActivityCategoryEnum(cat_str) if cat_str else ActivityCategoryEnum.UNKNOWN
+    except ValueError:
+        category = ActivityCategoryEnum.UNKNOWN
+
+    evidence = [raw.activity_setting_evidence.strip()] if raw.activity_setting_evidence and raw.activity_setting_evidence.strip() else []
+    return ActivityContext(setting=setting, category=category, evidence=evidence)
 
 
 class RawClarifyDecision(BaseModel):
