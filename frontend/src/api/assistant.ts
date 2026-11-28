@@ -262,10 +262,38 @@ export interface AssistantErrorResponse {
   speech?: SpeechMetadata | null
 }
 
+export type EnvironmentalQuestionKind =
+  | 'weather'
+  | 'aqi'
+  | 'suitability'
+  | 'home_guidance'
+  | 'combined'
+
+export interface AssistantEnvironmentalReadResponse {
+  result_kind: 'environmental_read'
+  question_kind: EnvironmentalQuestionKind
+  location_label?: string | null
+  period_label?: string | null
+  weather_summary?: string | null
+  weather_available: boolean
+  aqi_summary?: string | null
+  aqi_available: boolean
+  aqi_convention?: string | null
+  official_category?: string | null
+  advice_severity?: string | null
+  home_guidance: string[]
+  evidence_ids: string[]
+  limitations: string[]
+  assistant_message: string
+  notice: string
+  speech?: SpeechMetadata | null
+}
+
 export type AssistantInterpretationResponse =
   | AssistantProposeResponse
   | AssistantClarifyResponse
   | AssistantQueryResponse
+  | AssistantEnvironmentalReadResponse
   | AssistantNoActionResponse
   | AssistantErrorResponse
 

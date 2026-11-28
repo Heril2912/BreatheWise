@@ -905,6 +905,7 @@ export function AssistantPage({
                     !dismissedCardIds[item.id] &&
                     (interp?.result_kind === 'proposal_preview' ||
                       interp?.result_kind === 'query_result' ||
+                      interp?.result_kind === 'environmental_read' ||
                       interp?.result_kind === 'clarify')
 
                   return (
@@ -1246,6 +1247,43 @@ export function AssistantPage({
                           </div>
                         )
                       })()}
+
+                      {showInline && interp && interp.result_kind === 'environmental_read' && (
+                        <div
+                          className="bw-env-review"
+                          role="region"
+                          aria-label="Read-only environmental guidance"
+                        >
+                          <div className="bw-env-review-header">
+                            <span className="bw-env-review-badge">
+                              Environmental info ({interp.question_kind.replace(/_/g, ' ')})
+                            </span>
+                            {interp.aqi_convention && (
+                              <span className="bw-env-review-severity">
+                                {interp.aqi_convention}
+                              </span>
+                            )}
+                          </div>
+                          {interp.weather_summary && (
+                            <p className="bw-env-review-rec">{interp.weather_summary}</p>
+                          )}
+                          {interp.aqi_summary && (
+                            <p className="bw-env-review-rec">{interp.aqi_summary}</p>
+                          )}
+                          {interp.home_guidance.length > 0 && (
+                            <ul className="bw-env-review-details-body">
+                              {interp.home_guidance.map((tip, idx) => (
+                                <li key={idx}>{tip}</li>
+                              ))}
+                            </ul>
+                          )}
+                          {interp.limitations.length > 0 && (
+                            <p className="bw-env-review-severity">
+                              {interp.limitations.join(' ')}
+                            </p>
+                          )}
+                        </div>
+                      )}
 
                       {showInline && interp && interp.result_kind === 'query_result' && (() => {
                         const qr = interp as AssistantQueryResponse

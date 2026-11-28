@@ -763,6 +763,37 @@ class AssistantNoActionResponse(BaseModel):
     )
 
 
+class EnvironmentalQuestionKind(str, Enum):
+    WEATHER = "weather"
+    AQI = "aqi"
+    SUITABILITY = "suitability"
+    HOME_GUIDANCE = "home_guidance"
+    COMBINED = "combined"
+
+
+class AssistantEnvironmentalReadResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    result_kind: Literal["environmental_read"] = "environmental_read"
+    question_kind: EnvironmentalQuestionKind
+    location_label: str | None = None
+    period_label: str | None = None
+    weather_summary: str | None = None
+    weather_available: bool = False
+    aqi_summary: str | None = None
+    aqi_available: bool = False
+    aqi_convention: str | None = None
+    official_category: str | None = None
+    advice_severity: str | None = None
+    home_guidance: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    assistant_message: str
+    notice: str = "Read-only environmental guidance. No activities were created or modified."
+    speech: SpeechMetadata | None = Field(
+        default=None, description="Optional grounded speakable text and metadata"
+    )
+
+
 class AssistantErrorResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     result_kind: Literal["error"] = "error"
@@ -778,6 +809,7 @@ AssistantInterpretationResponse = Annotated[
     | ProposalPreviewResult
     | AssistantClarifyResponse
     | AssistantQueryResponse
+    | AssistantEnvironmentalReadResponse
     | AssistantNoActionResponse
     | AssistantErrorResponse,
     Field(discriminator="result_kind"),

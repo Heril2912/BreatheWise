@@ -51,6 +51,8 @@ from app.ai.models import (
 from app.ai.environmental_evaluator import EnvironmentalEvaluationResult, EvaluationStatus
 from app.ai.environmental_pipeline import (
     AcceptanceDecision,
+    answer_environmental_question,
+    classify_environmental_question,
     evaluate_proposal_environment,
     evaluate_update_proposal_environment,
     revalidate_environmental_basis_for_acceptance,
@@ -179,6 +181,18 @@ async def interpret_user_request(
     except ZoneInfoNotFoundError, ValueError:
         # Fall back to UTC if invalid timezone supplied
         tz_name = "UTC"
+
+    # Phase 5C: Explicit read-only environmental question route (never mutates activities)
+    env_q_kind = classify_environmental_question(payload.text)
+    if env_q_kind is not None:
+        return await answer_environmental_question(
+            db,
+            text=payload.text,
+            question_kind=env_q_kind,
+            household_timezone=tz_name,
+            household_id=str(household_id),
+            evaluated_at=request_timestamp,
+        )
 
     # Compute request local date in caller's timezone for relative date resolution
     caller_tz = ZoneInfo(tz_name)

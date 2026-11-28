@@ -36,7 +36,14 @@ from app.ai.environmental_resolver import (
 )
 from app.ai.forecast_adapter import ForecastCoverageStatus, OpenMeteoAirQualityAdapter
 from app.ai.forecast_cache import ForecastCacheService
-from app.ai.schemas import ActivityContext, ActivitySettingEnum, AssistantProposeResponse, UpdateActivityPreview
+from app.ai.schemas import (
+    ActivityContext,
+    ActivitySettingEnum,
+    AssistantEnvironmentalReadResponse,
+    AssistantProposeResponse,
+    EnvironmentalQuestionKind,
+    UpdateActivityPreview,
+)
 
 
 async def evaluate_proposal_environment(
@@ -484,3 +491,222 @@ def should_resurface_dismissed_advice(
 ) -> tuple[bool, str | None]:
     """Return True only when a material environmental change warrants resurfacing."""
     return has_material_environmental_change(dismissed_basis, refreshed)
+
+
+# ---------------------------------------------------------------------------
+# Phase 5C: Read-Only Environmental Questions & Conditional Home Guidance
+# ---------------------------------------------------------------------------
+
+
+def build_conditional_home_guidance(
+    *,
+    purifier_ownership: str = "unknown",
+    ventilation_constraint: str | None = None,
+    indoor_source_reported: str | None = None,
+) -> list[str]:
+    """Return concise, evidence-backed conditional home guidance."""
+    guidance: list[str] = []
+    if indoor_source_reported:
+        guidance.append(
+            f"Reduce indoor pollution sources first (for example, limit or ventilate {indoor_source_reported})."
+        )
+    else:
+        guidance.append(
+            "Reduce indoor pollution sources first (avoid indoor smoking, candles, or unvented combustion)."
+        )
+
+    if ventilation_constraint:
+        guidance.append(
+            f"Keep necessary ventilation/cooling in mind ({ventilation_constraint}); open windows only when outdoor air quality is cleaner and temperatures allow."
+        )
+    else:
+        guidance.append(
+            "Ventilate with outdoor air when outdoor air quality is cleaner and indoor temperatures allow, rather than sealing every window."
+        )
+
+    if purifier_ownership == "yes":
+        guidance.append(
+            "Run your portable HEPA air cleaner (or MERV-13+ HVAC filtration) sized for the room; note that particle filtration does not remove all gases."
+        )
+    elif purifier_ownership == "no":
+        guidance.append(
+            "Without a portable air cleaner, prioritize source control and timing ventilation for cleaner outdoor periods."
+        )
+    else:
+        guidance.append(
+            "If you have an appropriate portable air cleaner (HEPA) or upgraded HVAC filter, running it can help reduce indoor particles, though it does not remove all gases."
+        )
+    return guidance
+
+
+def classify_environmental_question(text: str) -> EnvironmentalQuestionKind | None:
+    """Deterministically classify read-only environmental/home-guidance questions."""
+    low = text.strip().lower()
+    if not low:
+        return None
+    # Do not intercept explicit scheduling/mutation commands
+    if any(
+        kw in low
+        for kw in (
+            "schedule ",
+            "add ",
+            "create ",
+            "book ",
+            "plan a ",
+            "move ",
+            "reschedule ",
+            "update ",
+            "cancel ",
+            "delete ",
+        )
+    ):
+        return None
+
+    has_weather = any(w in low for w in ("weather", "temperature", "rain", "forecast"))
+    has_aqi = any(w in low for w in ("air quality", "aqi", "pollution", "smoke", "pm2.5"))
+    has_suitability = any(w in low for w in ("suitable", "good time for", "safe to go", "walk outside", "outdoor walk"))
+    has_home = any(
+        w in low
+        for w in (
+            "open the window",
+            "open windows",
+            "at home",
+            "indoors",
+            "purifier",
+            "air cleaner",
+            "indoor air",
+        )
+    )
+
+    if has_home and not has_weather and not has_aqi:
+        return EnvironmentalQuestionKind.HOME_GUIDANCE
+    if has_suitability:
+        return EnvironmentalQuestionKind.SUITABILITY
+    if has_weather and has_aqi:
+        return EnvironmentalQuestionKind.COMBINED
+    if has_aqi or has_home:
+        return EnvironmentalQuestionKind.AQI if has_aqi else EnvironmentalQuestionKind.HOME_GUIDANCE
+    if has_weather:
+        return EnvironmentalQuestionKind.WEATHER
+    return None
+
+
+async def answer_environmental_question(
+    db: Session,
+    *,
+    text: str,
+    question_kind: EnvironmentalQuestionKind,
+    household_timezone: str,
+    household_coordinates: GeoPoint | None = None,
+    household_id: str | None = None,
+    cache_service: ForecastCacheService | None = None,
+    adapter: OpenMeteoAirQualityAdapter | None = None,
+    evaluated_at: datetime | None = None,
+) -> AssistantEnvironmentalReadResponse:
+    """Answer a read-only environmental or home-guidance question without mutating activities."""
+    now = evaluated_at or datetime.now(UTC)
+    place = resolve_place(
+        timezone=household_timezone,
+        explicit_location_text=None,
+        household_coordinates=household_coordinates,
+        household_id=household_id,
+    )
+    time_window = resolve_time_window(
+        timezone=household_timezone,
+        scheduled_start=None,
+        scheduled_end=None,
+        scheduled_date=now.date(),
+    )
+
+    aqi_available = False
+    aqi_summary: str | None = None
+    aqi_convention: str | None = None
+    official_category: str | None = None
+    advice_severity: str | None = None
+    limitations: list[str] = []
+    evidence_ids: list[str] = []
+
+    needs_aqi = question_kind in (
+        EnvironmentalQuestionKind.AQI,
+        EnvironmentalQuestionKind.SUITABILITY,
+        EnvironmentalQuestionKind.COMBINED,
+        EnvironmentalQuestionKind.HOME_GUIDANCE,
+    )
+    if needs_aqi and place.status == PlaceResolutionStatus.RESOLVED:
+        cache = cache_service or ForecastCacheService()
+        try:
+            cache_res = await cache.get_or_fetch_forecast(
+                db,
+                place=place,
+                time_window=time_window,
+                adapter=adapter,
+                now=now,
+            )
+            if cache_res.forecast and cache_res.forecast.facts:
+                eval_res = evaluate_environmental_advice(
+                    eligibility=evaluate_environmental_eligibility(
+                        operation="create_activity",
+                        is_ready_for_proposal=True,
+                        workflow_state="pending_proposal",
+                        activity_context=None,
+                    ),
+                    time_window=time_window,
+                    facts=cache_res.forecast.facts,
+                    coverage=cache_res.forecast.coverage,
+                    evaluated_at=now,
+                    valid_until=cache_res.expires_at,
+                )
+                aqi_available = eval_res.aqi_value is not None
+                aqi_convention = eval_res.aqi_convention
+                official_category = eval_res.official_category.value if eval_res.official_category else None
+                advice_severity = eval_res.advice_severity.value
+                aqi_summary = eval_res.recommendation
+                evidence_ids.extend(eval_res.evidence_ids)
+                if eval_res.coverage == ForecastCoverageStatus.PARTIAL:
+                    limitations.append("Partial hourly forecast coverage; values represent model-averaged estimates.")
+            else:
+                limitations.append("Air quality forecast data is currently unavailable.")
+        except Exception:
+            limitations.append("Air quality forecast data is currently unavailable.")
+    elif needs_aqi:
+        limitations.append("Household location is not configured; outdoor AQI could not be resolved.")
+
+    weather_available = False
+    weather_summary: str | None = None
+    if question_kind in (EnvironmentalQuestionKind.WEATHER, EnvironmentalQuestionKind.COMBINED):
+        limitations.append("Normalized weather forecast provider is not configured in this environment.")
+
+    home_guidance: list[str] = []
+    if question_kind in (EnvironmentalQuestionKind.HOME_GUIDANCE, EnvironmentalQuestionKind.SUITABILITY):
+        home_guidance = build_conditional_home_guidance(purifier_ownership="unknown")
+        if "epa-air-cleaners-home-2024" not in evidence_ids:
+            evidence_ids.append("epa-air-cleaners-home-2024")
+
+    parts: list[str] = []
+    if weather_summary:
+        parts.append(weather_summary)
+    if aqi_summary:
+        parts.append(aqi_summary)
+    if home_guidance:
+        parts.append(home_guidance[0])
+    if not parts:
+        parts.append(
+            "I couldn't retrieve live forecast data right now, so I cannot confirm outdoor conditions."
+        )
+
+    return AssistantEnvironmentalReadResponse(
+        question_kind=question_kind,
+        location_label=place.resolved_name if place.status == PlaceResolutionStatus.RESOLVED else None,
+        period_label=now.date().isoformat(),
+        weather_summary=weather_summary,
+        weather_available=weather_available,
+        aqi_summary=aqi_summary,
+        aqi_available=aqi_available,
+        aqi_convention=aqi_convention,
+        official_category=official_category,
+        advice_severity=advice_severity,
+        home_guidance=home_guidance,
+        evidence_ids=evidence_ids,
+        limitations=limitations,
+        assistant_message=" ".join(parts),
+    )

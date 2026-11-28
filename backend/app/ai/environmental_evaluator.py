@@ -53,6 +53,15 @@ EVIDENCE_REGISTRY: dict[str, EvidenceEntry] = {
         limitations="Grid-averaged model output; missing values are null and not interpolated.",
         review_date="2026-11-28",
     ),
+    "epa-air-cleaners-home-2024": EvidenceEntry(
+        evidence_id="epa-air-cleaners-home-2024",
+        publisher="U.S. Environmental Protection Agency (Indoor Air Quality)",
+        source_url="https://www.epa.gov/indoor-air-quality-iaq/guide-air-cleaners-home",
+        statement="Portable air cleaners and HVAC filters can help reduce indoor particulate matter when paired with source control and appropriate ventilation.",
+        aqi_convention="US_EPA",
+        limitations="Particle filtration does not remove all gases; effectiveness depends on room size, CADR, and outdoor air exchange.",
+        review_date="2026-11-28",
+    ),
 }
 
 
