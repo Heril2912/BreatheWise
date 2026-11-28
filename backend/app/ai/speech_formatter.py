@@ -203,6 +203,16 @@ class SpeechFormatter:
             detail_clause = f" {' '.join(details)}" if details else ""
             speech_text = f"Proposed updates to {title}{detail_clause} are ready for review. No changes have been saved yet."
 
+        env_review = getattr(proposal, "environmental_review", None)
+        if env_review is not None and speech_text:
+            status_val = getattr(env_review, "status", None)
+            status_str = status_val.value if hasattr(status_val, "value") else str(status_val)
+            if status_str != "not_needed":
+                if getattr(env_review, "requires_explicit_review", False):
+                    speech_text += " Air quality review is recommended before saving."
+                elif status_str in ("invalid_or_missing_data", "insufficient_context"):
+                    speech_text += " Air quality forecast is currently unavailable."
+
         elif isinstance(op, ReportProgressPreview):
             title = sanitize_speech_text(op.activity_title)
             qty = format_quantity(op.amount, op.unit.value if hasattr(op.unit, "value") else str(op.unit))

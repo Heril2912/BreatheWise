@@ -52,6 +52,7 @@ from app.ai.environmental_evaluator import EnvironmentalEvaluationResult, Evalua
 from app.ai.environmental_pipeline import (
     AcceptanceDecision,
     evaluate_proposal_environment,
+    evaluate_update_proposal_environment,
     revalidate_environmental_basis_for_acceptance,
 )
 from app.ai.proposal_validator import ProposalValidationService
@@ -279,17 +280,27 @@ async def interpret_user_request(
             assistant_message=preview_response.assistant_message,
         )
         persisted_workflow_id = persisted_response.workflow_id
-        # Phase 4/5A: Run pre-application environmental evaluation for outdoor create proposals
-        if getattr(persisted_response.operation, "operation", None) == "create_activity":
+        # Phase 4/5A/5B: Run pre-application environmental evaluation for create or relevant update proposals
+        op_kind = getattr(persisted_response.operation, "operation", None)
+        if op_kind in ("create_activity", "update_activity"):
             try:
                 activity_ctx = getattr(interp_envelope.outcome, "activity_context", None)
-                env_eval = await evaluate_proposal_environment(
-                    db,
-                    outcome=persisted_response,
-                    activity_context=activity_ctx,
-                    household_timezone=tz_name,
-                    household_id=str(household_id),
-                )
+                if op_kind == "create_activity":
+                    env_eval = await evaluate_proposal_environment(
+                        db,
+                        outcome=persisted_response,
+                        activity_context=activity_ctx,
+                        household_timezone=tz_name,
+                        household_id=str(household_id),
+                    )
+                else:
+                    env_eval = await evaluate_update_proposal_environment(
+                        db,
+                        op=persisted_response.operation,
+                        activity_context=activity_ctx,
+                        household_timezone=tz_name,
+                        household_id=str(household_id),
+                    )
                 if env_eval.status != EvaluationStatus.NOT_NEEDED:
                     persisted_response.environmental_review = env_eval
             except Exception:
@@ -765,17 +776,27 @@ async def reply_to_clarification(
             assistant_message=preview_response.assistant_message,
         )
         persisted_workflow_id = persisted_response.workflow_id
-        # Phase 4/5A: Run pre-application environmental evaluation for outdoor create proposals
-        if getattr(persisted_response.operation, "operation", None) == "create_activity":
+        # Phase 4/5A/5B: Run pre-application environmental evaluation for create or relevant update proposals
+        op_kind = getattr(persisted_response.operation, "operation", None)
+        if op_kind in ("create_activity", "update_activity"):
             try:
                 activity_ctx = getattr(interp_envelope.outcome, "activity_context", None)
-                env_eval = await evaluate_proposal_environment(
-                    db,
-                    outcome=persisted_response,
-                    activity_context=activity_ctx,
-                    household_timezone=tz_name,
-                    household_id=str(household_id),
-                )
+                if op_kind == "create_activity":
+                    env_eval = await evaluate_proposal_environment(
+                        db,
+                        outcome=persisted_response,
+                        activity_context=activity_ctx,
+                        household_timezone=tz_name,
+                        household_id=str(household_id),
+                    )
+                else:
+                    env_eval = await evaluate_update_proposal_environment(
+                        db,
+                        op=persisted_response.operation,
+                        activity_context=activity_ctx,
+                        household_timezone=tz_name,
+                        household_id=str(household_id),
+                    )
                 if env_eval.status != EvaluationStatus.NOT_NEEDED:
                     persisted_response.environmental_review = env_eval
             except Exception:
