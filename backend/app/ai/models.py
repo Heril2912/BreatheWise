@@ -379,3 +379,28 @@ class AssistantClarification(Base):
     workflow: Mapped[AssistantWorkflow] = relationship(
         "AssistantWorkflow", back_populates="clarifications"
     )
+
+
+class ForecastSnapshot(Base):
+    """Persistent, household-reusable air-quality forecast snapshot (Phase 3C)."""
+
+    __tablename__ = "forecast_snapshots"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    cache_key: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
+    contract_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    aqi_convention: Mapped[str] = mapped_column(String(32), nullable=False)
+    requested_lat: Mapped[float] = mapped_column(nullable=False)
+    requested_lon: Mapped[float] = mapped_column(nullable=False)
+    returned_grid_lat: Mapped[float | None] = mapped_column(nullable=True)
+    returned_grid_lon: Mapped[float | None] = mapped_column(nullable=True)
+    payload_json: Mapped[dict] = mapped_column(JSONType, nullable=False)
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
