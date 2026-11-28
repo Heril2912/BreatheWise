@@ -16,6 +16,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from app.modules.planner.schemas import (
     ActivityStatusEnum,
     ProgressKindEnum,
@@ -690,6 +691,10 @@ class AssistantProposeResponse(BaseModel):
     )
     notice: str = Field(
         default="This is a pending proposal awaiting user review. No activity changes have been saved."
+    )
+    environmental_review: Any = Field(
+        default=None,
+        description="Optional Phase 4/5A pre-application environmental review for outdoor activities",
     )
     speech: SpeechMetadata | None = Field(
         default=None, description="Optional grounded speakable text and metadata (Phase 5B.1)"

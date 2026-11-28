@@ -31,7 +31,9 @@ from app.ai.models import (
     AssistantWorkflowState,
     utc_now,
 )
+from app.ai.environmental_evaluator import EnvironmentalEvaluationResult
 from app.ai.schemas import (
+    ActivityContext,
     AssistantClarifyResponse,
     AssistantErrorResponse,
     AssistantInterpretationResponse,
@@ -227,6 +229,8 @@ class WorkflowService:
         workflow_id: uuid.UUID | None = None,
         expected_revision: int | None = None,
         assistant_message: str | None = None,
+        environmental_review: EnvironmentalEvaluationResult | None = None,
+        activity_context: ActivityContext | None = None,
     ) -> AssistantProposeResponse:
         """
         Persists a pending proposal in the database.
@@ -390,6 +394,11 @@ class WorkflowService:
         else:
             raise ValueError(f"Unsupported preview operation type {type(operation)}")
 
+        if environmental_review is not None:
+            proposed_changes["_environmental_review"] = environmental_review.model_dump(mode="json")
+        if activity_context is not None:
+            proposed_changes["_activity_context"] = activity_context.model_dump(mode="json")
+
         proposal = AssistantProposal(
             workflow_id=wf.id,
             household_id=household_id,
@@ -419,6 +428,7 @@ class WorkflowService:
             operation=operation,
             expires_at=expires_at,
             assistant_message=assistant_message,
+            environmental_review=environmental_review,
             notice="This is a pending proposal awaiting user review. No activity changes have been saved.",
         )
 

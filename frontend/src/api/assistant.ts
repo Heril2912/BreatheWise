@@ -160,6 +160,41 @@ export interface SpeechMetadata {
   reference_id?: string | null
 }
 
+export type UsAqiCategory =
+  | 'good'
+  | 'moderate'
+  | 'unhealthy_for_sensitive_groups'
+  | 'unhealthy'
+  | 'very_unhealthy'
+  | 'hazardous'
+
+export type AdviceSeverity = 'none' | 'low' | 'moderate' | 'high' | 'very_high'
+
+export type EvaluationStatus =
+  | 'evaluated'
+  | 'partial'
+  | 'not_needed'
+  | 'stale'
+  | 'unsupported_convention'
+  | 'invalid_or_missing_data'
+  | 'insufficient_context'
+
+export interface EnvironmentalEvaluationResult {
+  status: EvaluationStatus
+  policy_version: string
+  aqi_convention: string
+  official_category?: UsAqiCategory | null
+  advice_severity: AdviceSeverity
+  requires_explicit_review: boolean
+  aqi_value?: number | null
+  time_precision?: string | null
+  coverage?: string | null
+  evidence_ids: string[]
+  recommendation: string
+  evaluated_at: string
+  valid_until?: string | null
+}
+
 export interface AssistantProposeResponse {
   result_kind: 'proposal_preview'
   workflow_id: string
@@ -173,6 +208,7 @@ export interface AssistantProposeResponse {
   expires_at: string
   assistant_message?: string | null
   notice?: string
+  environmental_review?: EnvironmentalEvaluationResult | null
   speech?: SpeechMetadata | null
 }
 

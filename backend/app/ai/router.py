@@ -48,6 +48,12 @@ from app.ai.models import (
     AssistantWorkflow,
     utc_now,
 )
+from app.ai.environmental_evaluator import EnvironmentalEvaluationResult, EvaluationStatus
+from app.ai.environmental_pipeline import (
+    AcceptanceDecision,
+    evaluate_proposal_environment,
+    revalidate_environmental_basis_for_acceptance,
+)
 from app.ai.proposal_validator import ProposalValidationService
 from app.ai.schemas import (
     ApplyProposalPayload,
@@ -273,6 +279,22 @@ async def interpret_user_request(
             assistant_message=preview_response.assistant_message,
         )
         persisted_workflow_id = persisted_response.workflow_id
+        # Phase 4/5A: Run pre-application environmental evaluation for outdoor create proposals
+        if getattr(persisted_response.operation, "operation", None) == "create_activity":
+            try:
+                activity_ctx = getattr(interp_envelope.outcome, "activity_context", None)
+                env_eval = await evaluate_proposal_environment(
+                    db,
+                    outcome=persisted_response,
+                    activity_context=activity_ctx,
+                    household_timezone=tz_name,
+                    household_id=str(household_id),
+                )
+                if env_eval.status != EvaluationStatus.NOT_NEEDED:
+                    persisted_response.environmental_review = env_eval
+            except Exception:
+                # Non-fatal: proposal remains reviewable even if forecast provider is unreachable
+                pass
         final_response = persisted_response
 
     elif isinstance(preview_response, AssistantClarifyResponse):
@@ -743,6 +765,22 @@ async def reply_to_clarification(
             assistant_message=preview_response.assistant_message,
         )
         persisted_workflow_id = persisted_response.workflow_id
+        # Phase 4/5A: Run pre-application environmental evaluation for outdoor create proposals
+        if getattr(persisted_response.operation, "operation", None) == "create_activity":
+            try:
+                activity_ctx = getattr(interp_envelope.outcome, "activity_context", None)
+                env_eval = await evaluate_proposal_environment(
+                    db,
+                    outcome=persisted_response,
+                    activity_context=activity_ctx,
+                    household_timezone=tz_name,
+                    household_id=str(household_id),
+                )
+                if env_eval.status != EvaluationStatus.NOT_NEEDED:
+                    persisted_response.environmental_review = env_eval
+            except Exception:
+                # Non-fatal: proposal remains reviewable even if forecast provider is unreachable
+                pass
         final_response = persisted_response
 
     elif isinstance(preview_response, AssistantClarifyResponse):
@@ -812,7 +850,7 @@ async def reply_to_clarification(
     response_model=ProposalApplyResponse,
     status_code=status.HTTP_200_OK,
 )
-def apply_proposal(
+async def apply_proposal(
     household_id: uuid.UUID,
     proposal_id: uuid.UUID,
     payload: ApplyProposalPayload,

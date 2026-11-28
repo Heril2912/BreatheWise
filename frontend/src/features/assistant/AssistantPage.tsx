@@ -1086,6 +1086,68 @@ export function AssistantPage({
                               </div>
                             )}
 
+                            {interp.environmental_review &&
+                              interp.environmental_review.status !== 'not_needed' && (
+                                <div
+                                  className={`bw-env-review bw-env-review--${interp.environmental_review.advice_severity}`}
+                                  role="region"
+                                  aria-label="Environmental air quality review"
+                                >
+                                  <div className="bw-env-review-header">
+                                    <span className="bw-env-review-badge">
+                                      {interp.environmental_review.requires_explicit_review
+                                        ? 'Review recommended'
+                                        : 'Air quality check'}
+                                    </span>
+                                    <span className="bw-env-review-severity">
+                                      Advice: {interp.environmental_review.advice_severity.replace(/_/g, ' ')}
+                                    </span>
+                                  </div>
+                                  <p className="bw-env-review-rec">
+                                    {interp.environmental_review.recommendation}
+                                  </p>
+                                  <div className="bw-env-review-metrics">
+                                    {interp.environmental_review.aqi_value != null && (
+                                      <span>
+                                        AQI: {Math.round(interp.environmental_review.aqi_value)} (
+                                        {interp.environmental_review.aqi_convention})
+                                      </span>
+                                    )}
+                                    {interp.environmental_review.official_category && (
+                                      <span>
+                                        Official category:{' '}
+                                        {interp.environmental_review.official_category.replace(/_/g, ' ')}
+                                      </span>
+                                    )}
+                                    {interp.environmental_review.coverage && (
+                                      <span>
+                                        Coverage: {interp.environmental_review.coverage.replace(/_/g, ' ')}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <details className="bw-env-review-details">
+                                    <summary>Source &amp; freshness</summary>
+                                    <div className="bw-env-review-details-body">
+                                      <span>
+                                        Retrieved:{' '}
+                                        {new Date(interp.environmental_review.evaluated_at).toLocaleString()}
+                                      </span>
+                                      {interp.environmental_review.valid_until && (
+                                        <span>
+                                          Valid until:{' '}
+                                          {new Date(interp.environmental_review.valid_until).toLocaleString()}
+                                        </span>
+                                      )}
+                                      {interp.environmental_review.evidence_ids.length > 0 && (
+                                        <span>
+                                          Sources: {interp.environmental_review.evidence_ids.join(', ')}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </details>
+                                </div>
+                              )}
+
                             {alreadyApplied ? (
                               <div className="bw-voice-confirmed-box">
                                 <span>
@@ -1123,8 +1185,36 @@ export function AssistantPage({
                                 >
                                   {proposalActionBusy
                                     ? 'Saving...'
-                                    : getConfirmActionLabel(op)}
+                                    : interp.environmental_review?.requires_explicit_review
+                                      ? 'Keep original plan'
+                                      : getConfirmActionLabel(op)}
                                 </button>
+
+                                {interp.environmental_review &&
+                                  interp.environmental_review.status !== 'not_needed' && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="bw-voice-secondary-btn"
+                                        disabled={proposalActionBusy}
+                                        onClick={() => {
+                                          setTypedInput('Review an indoor option for this activity')
+                                        }}
+                                      >
+                                        Review indoor option
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="bw-voice-secondary-btn"
+                                        disabled={proposalActionBusy}
+                                        onClick={() => {
+                                          setTypedInput('Review another time for this activity')
+                                        }}
+                                      >
+                                        Review another time
+                                      </button>
+                                    </>
+                                  )}
 
                                 {op.operation === 'create_activity' && (
                                   <button
