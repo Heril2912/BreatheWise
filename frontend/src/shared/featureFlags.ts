@@ -29,3 +29,11 @@ function resolveMockFlag(envValue: string | undefined, fallbackEnv: string | und
 export function isAssistantMocked(): boolean {
   return resolveMockFlag(import.meta.env.VITE_MOCK_ASSISTANT, import.meta.env.VITE_USE_MOCKS)
 }
+
+export function isSttEnabled(): boolean {
+  return import.meta.env.VITE_STT_ENABLED !== 'false'
+}
+
+export function isTtsEnabled(): boolean {
+  return import.meta.env.VITE_TTS_ENABLED !== 'false'
+}

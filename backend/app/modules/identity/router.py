@@ -86,11 +86,12 @@ def verify_csrf(
     x_csrf_token: str | None = Header(None, alias="X-CSRF-Token"),
 ) -> None:
     """Validate CSRF token header against cookie and verify request origin."""
-    origin = request.headers.get("origin")
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    allowed_origin = (settings.FRONTEND_ORIGIN or "").strip().rstrip("/")
     if (
         origin
-        and settings.FRONTEND_ORIGIN
-        and origin not in (settings.FRONTEND_ORIGIN, "http://localhost:5173")
+        and allowed_origin
+        and origin not in (allowed_origin, "http://localhost:5173")
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

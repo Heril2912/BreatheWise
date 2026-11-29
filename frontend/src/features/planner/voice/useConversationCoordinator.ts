@@ -82,6 +82,8 @@ export interface UseConversationCoordinatorOptions {
   householdId: string
   userId?: string
   householdTimezone?: string
+  sttEnabled?: boolean
+  ttsEnabled?: boolean
   onActivityApplied?: () => void | Promise<void>
   onResponseReady?: (event: ConversationResponseEvent) => void
 }
@@ -161,6 +163,8 @@ export function useConversationCoordinator({
   householdId,
   userId,
   householdTimezone,
+  sttEnabled = true,
+  ttsEnabled = true,
   onActivityApplied,
   onResponseReady,
 }: UseConversationCoordinatorOptions): UseConversationCoordinatorReturn {
@@ -341,6 +345,7 @@ export function useConversationCoordinator({
         onResponseReady?.(responseEvent)
 
         if (
+          ttsEnabled &&
           !isSpeakerMutedRef.current &&
           responseEvent.speakableText.trim() &&
           !deliveredResponseIdsRef.current.has(responseEvent.responseId)
@@ -389,6 +394,7 @@ export function useConversationCoordinator({
       householdTimezone,
       onActivityApplied,
       onResponseReady,
+      ttsEnabled,
       updateSession,
     ]
   )
@@ -515,6 +521,11 @@ export function useConversationCoordinator({
       setPreferredAskBeforeSaving(sess.ask_before_saving)
       writeStoredAskBeforeSaving(userId, householdId, sess.ask_before_saving)
 
+      if (!sttEnabled) {
+        setCoordState('paused')
+        return
+      }
+
       const micStarted = await startCaptureListening()
       if (generationRef.current !== gen || !mountedRef.current) return
       if (!micStarted) {
@@ -533,6 +544,7 @@ export function useConversationCoordinator({
     householdId,
     householdTimezone,
     startCaptureListening,
+    sttEnabled,
     updateSession,
     userId,
   ])
@@ -544,12 +556,13 @@ export function useConversationCoordinator({
   }, [addSuspensionOwner, suspendCapture])
 
   const resumeMicrophone = useCallback(() => {
+    if (!sttEnabled) return
     deleteSuspensionOwner('manual')
     if (suspensionOwnersRef.current.size === 0 && sessionRef.current) {
       setCoordState('listening')
       resumeCaptureListening()
     }
-  }, [deleteSuspensionOwner, resumeCaptureListening])
+  }, [deleteSuspensionOwner, resumeCaptureListening, sttEnabled])
 
   const setAskBeforeSaving = useCallback(
     async (askBeforeSaving: boolean) => {
@@ -684,7 +697,7 @@ export function useConversationCoordinator({
   }, [releaseSuspension, stopSpeech])
 
   const retrySpeechPlayback = useCallback(async () => {
-    if (!lastResponseEvent || !lastResponseEvent.speakableText.trim()) return
+    if (!ttsEnabled || !lastResponseEvent || !lastResponseEvent.speakableText.trim()) return
     addSuspensionOwner('speech')
     setCoordState('paused')
     await playSpeech(
@@ -696,7 +709,7 @@ export function useConversationCoordinator({
       },
       lastResponseEvent.responseId
     )
-  }, [addSuspensionOwner, lastResponseEvent, playSpeech])
+  }, [addSuspensionOwner, lastResponseEvent, playSpeech, ttsEnabled])
 
   const submitTypedTurn = useCallback(
     async (rawText: string): Promise<boolean> => {
