@@ -1,4 +1,4 @@
-import { useState, useRef, type FormEvent } from 'react'
+import { useState, useRef, useEffect, type FormEvent } from 'react'
 import { COMMON_TIMEZONES, getBrowserTimeZone } from '../../shared/timezones'
 import { createHousehold, type HouseholdDetailResponse } from '../../api/households'
 import '../login/LoginPage.css'
@@ -27,6 +27,10 @@ export function CreateHouseholdPage({
   const [idempotencyKey] = useState(() => `hh-create-${window.crypto?.randomUUID ? window.crypto.randomUUID() : 'session'}`)
   const nameInputRef = useRef<HTMLInputElement>(null)
   const timezoneSelectRef = useRef<HTMLSelectElement>(null)
+
+  useEffect(() => {
+    document.title = 'Create household · BreatheWise'
+  }, [])
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()

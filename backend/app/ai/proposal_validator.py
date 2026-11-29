@@ -28,21 +28,20 @@ from app.ai.schemas import (
     AssistantErrorResponse,
     AssistantInterpretationResponse,
     AssistantNoActionResponse,
-    AssistantProposeResponse,
     AssistantQueryResponse,
-    CandidateActivitySummary,
     CancelActivityPreview,
+    CandidateActivitySummary,
     CompleteActivityPreview,
     CorrectProgressPreview,
     CreateActivityPreview,
     ProposalPreviewResult,
     RawClarifyDecision,
     RawNoActionDecision,
-    RawProposeDecision,
     RawProposedCancelActivity,
     RawProposedCompleteActivity,
     RawProposedCorrectProgress,
     RawProposedCreateActivity,
+    RawProposeDecision,
     RawProposedOperation,
     RawProposedQueryActivities,
     RawProposedReopenActivity,
@@ -53,16 +52,15 @@ from app.ai.schemas import (
     ReportProgressPreview,
     UpdateActivityPreview,
 )
-from app.modules.households.models import ChildProfile, GuardianRelationship
+from app.modules.households.models import GuardianRelationship
 from app.modules.identity.models import User
 from app.modules.planner.models import (
     Activity,
-    ActivityProgressReport,
     ActivityStatus,
-    ProgressStatus,
     SubjectType,
     utc_now,
 )
+from app.modules.planner.progress_service import ProgressService
 from app.modules.planner.schemas import (
     ActivityListQuery,
     ActivityStatusEnum,
@@ -70,10 +68,7 @@ from app.modules.planner.schemas import (
     ManualUpdateActivityRequest,
     SubjectTypeEnum,
 )
-from app.ai.schemas import ScheduleTypeEnum
 from app.modules.planner.service import ActivityService
-from app.modules.planner.progress_service import ProgressService
-
 
 _CREATE_VERB_RE = re.compile(
     r"\b(?:add|create|new|schedule\s+(?:a\s+new|another)|book\s+(?:a\s+new|another))\b",
@@ -313,7 +308,7 @@ class ProposalValidationService:
         except Exception as exc:
             return AssistantErrorResponse(
                 error_code="VALIDATION_FAILED",
-                message=f"Proposed activity violates domain constraints: {str(exc)}",
+                message=f"Proposed activity violates domain constraints: {exc!s}",
             )
 
         # Validate write permissions on subject
@@ -444,7 +439,7 @@ class ProposalValidationService:
         except Exception as exc:
             return AssistantErrorResponse(
                 error_code="VALIDATION_FAILED",
-                message=f"Proposed update violates domain contracts: {str(exc)}",
+                message=f"Proposed update violates domain contracts: {exc!s}",
             )
 
         # Capture authoritative before state

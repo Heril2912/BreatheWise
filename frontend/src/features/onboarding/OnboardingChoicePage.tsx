@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import '../login/LoginPage.css'
 import './Onboarding.css'
 
@@ -6,6 +7,10 @@ interface OnboardingChoicePageProps {
 }
 
 export function OnboardingChoicePage({ onNavigate }: OnboardingChoicePageProps) {
+  useEffect(() => {
+    document.title = 'Household setup · BreatheWise'
+  }, [])
+
   return (
     <div className="login-container">
       {/* Brand Panel */}
@@ -19,7 +24,13 @@ export function OnboardingChoicePage({ onNavigate }: OnboardingChoicePageProps) 
         <div className="brand-media-scrim" />
 
         <header className="brand-top">
-          <div className="brand-logo-lockup" onClick={() => onNavigate('/')} role="button" tabIndex={0} style={{ cursor: 'pointer' }} aria-label="BreatheWise Home">
+          <button
+            type="button"
+            className="brand-logo-lockup"
+            onClick={() => onNavigate('/')}
+            style={{ cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'inherit' }}
+            aria-label="BreatheWise Home"
+          >
             <svg
               className="brand-icon"
               width="28"
@@ -43,7 +54,7 @@ export function OnboardingChoicePage({ onNavigate }: OnboardingChoicePageProps) 
                 strokeLinecap="round"
               />
             </svg>
-          </div>
+          </button>
         </header>
 
         <div className="brand-body">
@@ -53,7 +64,7 @@ export function OnboardingChoicePage({ onNavigate }: OnboardingChoicePageProps) 
             A better everyday.
           </h1>
           <p className="brand-supporting">
-            Bring your household’s plans, journeys, and home-air actions together in one calm space.
+            Bring your household’s plans and air-quality awareness together in one calm space.
           </p>
         </div>
 
@@ -105,7 +116,7 @@ export function OnboardingChoicePage({ onNavigate }: OnboardingChoicePageProps) 
                 <span className="choice-card-arrow" aria-hidden="true">→</span>
               </div>
               <p className="choice-card-desc">
-                Have an invitation code? Join an existing household to coordinate schedules, journeys, and air quality actions.
+                Have an invitation code? Join an existing household to coordinate schedules and air quality actions.
               </p>
             </button>
           </div>

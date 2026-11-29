@@ -57,15 +57,9 @@
 
   /* Feature Accents (Unified to palette - features distinguished by icons & badges) */
   --bw-color-planner-accent: #FFC928;
-  --bw-color-journeys-accent: #FFC928;
-  --bw-color-home-air-accent: #FFC928;
 
   --bw-color-planner-chip-bg: rgba(255, 201, 40, 0.12);
   --bw-color-planner-chip-text: #FFC928;
-  --bw-color-journeys-chip-bg: rgba(255, 201, 40, 0.12);
-  --bw-color-journeys-chip-text: #FFC928;
-  --bw-color-home-air-chip-bg: rgba(255, 201, 40, 0.12);
-  --bw-color-home-air-chip-text: #FFC928;
 
   /* Photo Overlay Buttons */
   --bw-color-overlay-btn: rgba(28, 29, 32, 0.45);

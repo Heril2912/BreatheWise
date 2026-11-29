@@ -2,6 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { sanitizeReturnTo } from '../src/shared/routing.ts'
 import {
+  PRIMARY_DESTINATIONS,
+  RETIRED_DESTINATION_ALIASES,
+  isProtectedWorkspacePath,
+  resolveWorkspaceNavTitle,
+} from '../src/shared/navigation.ts'
+import {
   formatYmdInTimeZone,
   getHhMmInTimeZone,
   isValidYmd,
@@ -27,4 +33,24 @@ test('household timezone helpers convert IST wall-clock times accurately', () =>
   assert.equal(utcIso, '2026-11-29T02:00:00.000Z')
   assert.equal(formatYmdInTimeZone(utcIso, 'Asia/Kolkata'), '2026-11-29')
   assert.equal(getHhMmInTimeZone(utcIso, 'Asia/Kolkata'), '07:30')
+})
+
+test('shared navigation excludes removed pages and preserves compatibility aliases', () => {
+  const routes = PRIMARY_DESTINATIONS.map((d) => d.route)
+  assert.deepEqual(routes, ['/', '/assistant', '/planner', '/household'])
+  assert.equal(routes.includes('/journeys'), false)
+  assert.equal(routes.includes('/home-air'), false)
+
+  assert.equal(RETIRED_DESTINATION_ALIASES['/journeys'], '/dashboard')
+  assert.equal(RETIRED_DESTINATION_ALIASES['/home-air'], '/dashboard')
+  assert.equal(RETIRED_DESTINATION_ALIASES['/assistant/tools'], '/assistant')
+  assert.equal(RETIRED_DESTINATION_ALIASES['/activities'], '/planner')
+
+  assert.equal(isProtectedWorkspacePath('/journeys'), true)
+  assert.equal(isProtectedWorkspacePath('/home-air'), true)
+  assert.equal(isProtectedWorkspacePath('/login'), false)
+
+  assert.equal(resolveWorkspaceNavTitle('assistant'), 'Assistant')
+  assert.equal(resolveWorkspaceNavTitle('planner'), 'Planner')
+  assert.equal(resolveWorkspaceNavTitle('overview'), 'Overview')
 })

@@ -26,9 +26,43 @@ html, body {
   flex-direction: column;
 }
 
+html {
+  scroll-padding-bottom: 120px;
+}
+
 :focus-visible {
   outline: var(--bw-focus-ring);
   outline-offset: var(--bw-focus-offset);
+  scroll-margin-bottom: 120px;
+}
+
+.bw-skip-link {
+  position: fixed;
+  top: -120px;
+  left: 16px;
+  z-index: 1000;
+  padding: 10px 16px;
+  border-radius: var(--bw-radius-pill, 9999px);
+  background: var(--bw-color-primary, #FFC928);
+  color: var(--bw-color-primary-text, #1C1D20);
+  font-weight: 600;
+  font-size: 0.875rem;
+  text-decoration: none;
+  box-shadow: var(--bw-shadow-floating);
+}
+
+.bw-skip-link:focus {
+  top: 16px;
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+  }
+  .bw-aqi-disclosure,
+  .bw-voice-proposal-card {
+    border: 1px solid CanvasText;
+  }
 }
 
 h1, h2, h3, h4, h5, h6 {

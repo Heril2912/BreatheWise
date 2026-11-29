@@ -181,15 +181,49 @@ export function useConversationCoordinator({
   const inFlightTurnRef = useRef(false)
   const abortCtrlRef = useRef<AbortController | null>(null)
   const suspensionOwnersRef = useRef<Set<string>>(new Set())
+  const [speechSuspended, setSpeechSuspended] = useState(false)
+  const [manualSuspended, setManualSuspended] = useState(false)
   const deliveredResponseIdsRef = useRef<Set<string>>(new Set())
   const mountedRef = useRef(true)
 
-  const speechPlayer = useSpeechPlayer({
+  const addSuspensionOwner = useCallback((owner: string) => {
+    suspensionOwnersRef.current.add(owner)
+    if (owner === 'speech') setSpeechSuspended(true)
+    if (owner === 'manual') setManualSuspended(true)
+  }, [])
+
+  const deleteSuspensionOwner = useCallback((owner: string) => {
+    suspensionOwnersRef.current.delete(owner)
+    if (owner === 'speech') setSpeechSuspended(false)
+    if (owner === 'manual') setManualSuspended(false)
+  }, [])
+
+  const clearSuspensionOwners = useCallback(() => {
+    suspensionOwnersRef.current.clear()
+    setSpeechSuspended(false)
+    setManualSuspended(false)
+  }, [])
+
+  const {
+    state: speechPlayerState,
+    isMuted: isSpeakerMuted,
+    error: speechPlayerError,
+    play: playSpeech,
+    stop: stopSpeech,
+    toggleMute: toggleSpeechMute,
+    clearError: clearSpeechError,
+  } = useSpeechPlayer({
     householdId,
     isRecording: false,
   })
-  const speechPlayerRef = useRef(speechPlayer)
-  speechPlayerRef.current = speechPlayer
+  const playSpeechRef = useRef(playSpeech)
+  const isSpeakerMutedRef = useRef(isSpeakerMuted)
+  const endListeningRef = useRef<() => void>(() => {})
+
+  useEffect(() => {
+    playSpeechRef.current = playSpeech
+    isSpeakerMutedRef.current = isSpeakerMuted
+  }, [playSpeech, isSpeakerMuted])
 
   const updateSession = useCallback((next: ConversationSessionOut | null) => {
     sessionRef.current = next
@@ -197,6 +231,36 @@ export function useConversationCoordinator({
       setSession(next)
     }
   }, [])
+
+  const endConversation = useCallback(async () => {
+    generationRef.current += 1
+    abortCtrlRef.current?.abort()
+    endListeningRef.current()
+    clearSuspensionOwners()
+    setPendingRecovery(null)
+
+    const activeSession = sessionRef.current
+    updateSession(null)
+    setCoordState('ended')
+    stopSpeech()
+    deliveredResponseIdsRef.current.clear()
+
+    if (activeSession) {
+      try {
+        await endConversationSession(householdId, activeSession.conversation_id, {
+          expected_revision: activeSession.revision,
+        })
+      } catch (err) {
+        if (mountedRef.current) {
+          setError(
+            err instanceof Error
+              ? `Microphone stopped, but ending backend session failed: ${err.message}`
+              : 'Microphone stopped, but backend session close status is uncertain.'
+          )
+        }
+      }
+    }
+  }, [clearSuspensionOwners, householdId, stopSpeech, updateSession])
 
   const executeTurn = useCallback(
     async (
@@ -232,7 +296,6 @@ export function useConversationCoordinator({
 
         if (generationRef.current !== gen || !mountedRef.current) return false
 
-        // Update authoritative session revision/preference
         updateSession({
           ...activeSession,
           revision: resp.revision,
@@ -277,18 +340,16 @@ export function useConversationCoordinator({
         setLastResponseEvent(responseEvent)
         onResponseReady?.(responseEvent)
 
-        // Automatically synthesize & speak if not muted and not already delivered
-        const activeSpeechPlayer = speechPlayerRef.current
         if (
-          !activeSpeechPlayer.isMuted &&
+          !isSpeakerMutedRef.current &&
           responseEvent.speakableText.trim() &&
           !deliveredResponseIdsRef.current.has(responseEvent.responseId)
         ) {
           deliveredResponseIdsRef.current.add(responseEvent.responseId)
-          // Acquire speech suspension BEFORE releasing processing so mic never restarts in between
-          suspensionOwnersRef.current.add('speech')
+          // Acquire speech suspension before leaving processing so mic capture stays paused during playback.
+          addSuspensionOwner('speech')
           setCoordState('paused')
-          void activeSpeechPlayer.play(
+          void playSpeechRef.current(
             {
               text: responseEvent.speakableText,
               voice: 'af_heart',
@@ -322,7 +383,14 @@ export function useConversationCoordinator({
         }
       }
     },
-    [householdId, onActivityApplied, onResponseReady, updateSession]
+    [
+      addSuspensionOwner,
+      householdId,
+      householdTimezone,
+      onActivityApplied,
+      onResponseReady,
+      updateSession,
+    ]
   )
 
   const handleFinalizedTranscript = useCallback(
@@ -334,7 +402,7 @@ export function useConversationCoordinator({
       if (inFlightTurnRef.current) {
         return
       }
-      // If suspended for speech, allow barge-in finalized transcript; otherwise ignore
+      // Allow finalized voice commands while suspended only for TTS playback, not manual/UI pauses.
       if (
         suspensionOwnersRef.current.size > 0 &&
         !(
@@ -347,8 +415,8 @@ export function useConversationCoordinator({
 
       const trimmed = event.text.trim()
       if (STOP_TALKING_RE.test(trimmed) || BARE_STOP_RE.test(trimmed)) {
-        speechPlayer.stop()
-        suspensionOwnersRef.current.delete('speech')
+        stopSpeech()
+        deleteSuspensionOwner('speech')
         setCoordState('listening')
         return
       }
@@ -370,27 +438,40 @@ export function useConversationCoordinator({
       ])
       void executeTurn(event.utteranceId, event.text, activeSession.revision, gen)
     },
-    [executeTurn, speechPlayer]
+    [deleteSuspensionOwner, endConversation, executeTurn, stopSpeech]
   )
 
   const handleBargeInDetected = useCallback(() => {
-    speechPlayer.stop()
-    suspensionOwnersRef.current.delete('speech')
+    stopSpeech()
+    deleteSuspensionOwner('speech')
     setCoordState('capturing')
-  }, [speechPlayer])
+  }, [deleteSuspensionOwner, stopSpeech])
 
   const capture = useContinuousCapture({
     householdId,
     sessionId: session?.conversation_id ?? 'inactive',
     allowBargeInWhileSuspended:
-      speechPlayer.state === 'playing' &&
-      suspensionOwnersRef.current.has('speech') &&
-      !suspensionOwnersRef.current.has('manual'),
+      speechPlayerState === 'playing' && speechSuspended && !manualSuspended,
     onBargeInDetected: handleBargeInDetected,
     onFinalizedTranscript: handleFinalizedTranscript,
   })
+  const {
+    state: captureState,
+    audioLevel: captureAudioLevel,
+    audioPitch: captureAudioPitch,
+    diagnostics: captureDiagnostics,
+    error: captureError,
+    startListening: startCaptureListening,
+    suspendCapture,
+    resumeListening: resumeCaptureListening,
+    endListening: endCaptureListening,
+    clearError: clearCaptureError,
+  } = capture
 
-  // Sync capture suspension with coordinator processing/recovery/paused states
+  useEffect(() => {
+    endListeningRef.current = endCaptureListening
+  }, [endCaptureListening])
+
   useEffect(() => {
     if (
       coordState === 'processing' ||
@@ -398,16 +479,12 @@ export function useConversationCoordinator({
       coordState === 'recovering' ||
       coordState === 'paused'
     ) {
-      capture.suspendCapture(coordState)
-    } else if (coordState === 'listening' && capture.state === 'suspended') {
-      capture.resumeListening()
+      suspendCapture(coordState)
+    } else if (coordState === 'listening' && captureState === 'suspended') {
+      resumeCaptureListening()
     }
-  }, [coordState, capture])
+  }, [captureState, coordState, resumeCaptureListening, suspendCapture])
 
-  const endListeningRef = useRef(capture.endListening)
-  endListeningRef.current = capture.endListening
-
-  // Cleanup on household change or unmount
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -424,7 +501,7 @@ export function useConversationCoordinator({
     setCoordState('starting')
     setError(null)
     setPendingRecovery(null)
-    suspensionOwnersRef.current.clear()
+    clearSuspensionOwners()
 
     try {
       const desiredAsk = readStoredAskBeforeSaving(userId, householdId)
@@ -438,7 +515,7 @@ export function useConversationCoordinator({
       setPreferredAskBeforeSaving(sess.ask_before_saving)
       writeStoredAskBeforeSaving(userId, householdId, sess.ask_before_saving)
 
-      const micStarted = await capture.startListening()
+      const micStarted = await startCaptureListening()
       if (generationRef.current !== gen || !mountedRef.current) return
       if (!micStarted) {
         setCoordState('error')
@@ -451,51 +528,28 @@ export function useConversationCoordinator({
       setError(msg)
       setCoordState('error')
     }
-  }, [capture, householdId, householdTimezone, updateSession])
-
-  const endConversation = useCallback(async () => {
-    generationRef.current += 1
-    abortCtrlRef.current?.abort()
-    capture.endListening()
-    suspensionOwnersRef.current.clear()
-    setPendingRecovery(null)
-
-    const activeSession = sessionRef.current
-    updateSession(null)
-    setCoordState('ended')
-    speechPlayer.stop()
-    deliveredResponseIdsRef.current.clear()
-
-    if (activeSession) {
-      try {
-        await endConversationSession(householdId, activeSession.conversation_id, {
-          expected_revision: activeSession.revision,
-        })
-      } catch (err) {
-        if (mountedRef.current) {
-          setError(
-            err instanceof Error
-              ? `Microphone stopped, but ending backend session failed: ${err.message}`
-              : 'Microphone stopped, but backend session close status is uncertain.'
-          )
-        }
-      }
-    }
-  }, [capture, householdId, updateSession])
+  }, [
+    clearSuspensionOwners,
+    householdId,
+    householdTimezone,
+    startCaptureListening,
+    updateSession,
+    userId,
+  ])
 
   const pauseMicrophone = useCallback(() => {
-    suspensionOwnersRef.current.add('manual')
-    capture.suspendCapture('manual')
+    addSuspensionOwner('manual')
+    suspendCapture('manual')
     setCoordState('paused')
-  }, [capture])
+  }, [addSuspensionOwner, suspendCapture])
 
   const resumeMicrophone = useCallback(() => {
-    suspensionOwnersRef.current.delete('manual')
+    deleteSuspensionOwner('manual')
     if (suspensionOwnersRef.current.size === 0 && sessionRef.current) {
       setCoordState('listening')
-      capture.resumeListening()
+      resumeCaptureListening()
     }
-  }, [capture])
+  }, [deleteSuspensionOwner, resumeCaptureListening])
 
   const setAskBeforeSaving = useCallback(
     async (askBeforeSaving: boolean) => {
@@ -564,7 +618,7 @@ export function useConversationCoordinator({
           suspensionOwnersRef.current.size === 0 ? 'listening' : 'paused'
         )
       } else {
-        capture.endListening()
+        endCaptureListening()
         setCoordState('ended')
       }
     } catch (err) {
@@ -574,68 +628,66 @@ export function useConversationCoordinator({
         )
       }
     }
-  }, [capture, householdId, updateSession])
+  }, [endCaptureListening, householdId, updateSession])
 
   const acquireSuspension = useCallback(
     (owner: string) => {
-      suspensionOwnersRef.current.add(owner)
-      capture.suspendCapture(owner)
+      addSuspensionOwner(owner)
+      suspendCapture(owner)
       if (sessionRef.current && !inFlightTurnRef.current) {
         setCoordState('paused')
       }
     },
-    [capture]
+    [addSuspensionOwner, suspendCapture]
   )
 
   const releaseSuspension = useCallback(
     (owner: string) => {
-      suspensionOwnersRef.current.delete(owner)
+      deleteSuspensionOwner(owner)
       if (
         suspensionOwnersRef.current.size === 0 &&
         sessionRef.current &&
         !inFlightTurnRef.current
       ) {
         setCoordState('listening')
-        capture.resumeListening()
+        resumeCaptureListening()
       }
     },
-    [capture]
+    [deleteSuspensionOwner, resumeCaptureListening]
   )
 
-  // Release 'speech' suspension when playback finishes, stops, mutes, or errors
   const prevSpeechStateRef = useRef<SpeechPlaybackState>('idle')
   useEffect(() => {
     const prev = prevSpeechStateRef.current
-    prevSpeechStateRef.current = speechPlayer.state
+    prevSpeechStateRef.current = speechPlayerState
     if (
       (prev === 'generating' || prev === 'playing') &&
-      (speechPlayer.state === 'stopped' ||
-        speechPlayer.state === 'idle' ||
-        speechPlayer.state === 'muted' ||
-        speechPlayer.state === 'error')
+      (speechPlayerState === 'stopped' ||
+        speechPlayerState === 'idle' ||
+        speechPlayerState === 'muted' ||
+        speechPlayerState === 'error')
     ) {
       releaseSuspension('speech')
     }
-  }, [speechPlayer.state, releaseSuspension])
+  }, [speechPlayerState, releaseSuspension])
 
   const toggleSpeakerMute = useCallback(() => {
-    speechPlayer.toggleMute()
-    if (!speechPlayer.isMuted) {
-      // Becoming muted: release speech suspension if held
+    toggleSpeechMute()
+    if (!isSpeakerMuted) {
       releaseSuspension('speech')
     }
-  }, [speechPlayer, releaseSuspension])
+  }, [isSpeakerMuted, releaseSuspension, toggleSpeechMute])
 
   const stopSpeaking = useCallback(() => {
-    speechPlayer.stop()
+    stopSpeech()
     releaseSuspension('speech')
-  }, [speechPlayer, releaseSuspension])
+  }, [releaseSuspension, stopSpeech])
 
   const retrySpeechPlayback = useCallback(async () => {
     if (!lastResponseEvent || !lastResponseEvent.speakableText.trim()) return
-    suspensionOwnersRef.current.add('speech')
+    addSuspensionOwner('speech')
     setCoordState('paused')
-    await speechPlayer.play(
+    await playSpeech(
       {
         text: lastResponseEvent.speakableText,
         voice: 'af_heart',
@@ -644,7 +696,7 @@ export function useConversationCoordinator({
       },
       lastResponseEvent.responseId
     )
-  }, [lastResponseEvent, speechPlayer])
+  }, [addSuspensionOwner, lastResponseEvent, playSpeech])
 
   const submitTypedTurn = useCallback(
     async (rawText: string): Promise<boolean> => {
@@ -696,50 +748,50 @@ export function useConversationCoordinator({
       ])
       return executeTurn(turnId, text, activeSession.revision, gen)
     },
-    [executeTurn, householdId, householdTimezone, updateSession]
+    [executeTurn, householdId, householdTimezone, updateSession, userId]
   )
 
   const activeCaption: ActiveSpeechCaption | null =
     lastResponseEvent &&
-    (speechPlayer.state === 'generating' ||
-      speechPlayer.state === 'playing' ||
-      speechPlayer.state === 'stopped')
+    (speechPlayerState === 'generating' ||
+      speechPlayerState === 'playing' ||
+      speechPlayerState === 'stopped')
       ? {
           responseId: lastResponseEvent.responseId,
           text: lastResponseEvent.speakableText,
           status:
-            speechPlayer.state === 'generating'
+            speechPlayerState === 'generating'
               ? 'generating'
-              : speechPlayer.state === 'playing'
+              : speechPlayerState === 'playing'
                 ? 'speaking'
                 : 'stopped',
         }
       : null
 
   const effectiveState: CoordinatorState =
-    coordState === 'listening' && capture.state === 'error'
+    coordState === 'listening' && captureState === 'error'
       ? 'error'
-      : coordState === 'listening' && capture.state === 'suspended'
+      : coordState === 'listening' && captureState === 'suspended'
         ? 'paused'
         : coordState === 'listening' &&
-            (capture.state === 'capturing' || capture.state === 'transcribing')
-          ? capture.state
+            (captureState === 'capturing' || captureState === 'transcribing')
+          ? captureState
           : coordState
 
   return {
     state: effectiveState,
     session,
     messages,
-    audioLevel: capture.audioLevel,
-    audioPitch: capture.audioPitch,
-    captureState: capture.state,
-    captureDiagnostics: capture.diagnostics,
-    error: error || capture.error,
+    audioLevel: captureAudioLevel,
+    audioPitch: captureAudioPitch,
+    captureState,
+    captureDiagnostics,
+    error: error || captureError,
     pendingRecovery,
     lastResponseEvent,
-    speechState: speechPlayer.state,
-    isSpeakerMuted: speechPlayer.isMuted,
-    speechError: speechPlayer.error,
+    speechState: speechPlayerState,
+    isSpeakerMuted,
+    speechError: speechPlayerError,
     activeCaption,
     preferredAskBeforeSaving,
     startConversation,
@@ -757,8 +809,8 @@ export function useConversationCoordinator({
     releaseSuspension,
     clearError: () => {
       setError(null)
-      capture.clearError()
-      speechPlayer.clearError()
+      clearCaptureError()
+      clearSpeechError()
     },
   }
 }

@@ -23,10 +23,12 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.modules.households.models import ChildProfile, GuardianRelationship, Membership, PrivacyPreference
+from app.modules.households.models import (
+    GuardianRelationship,
+)
 from app.modules.identity.models import User
 from app.modules.planner.models import (
     Activity,
@@ -43,13 +45,11 @@ from app.modules.planner.models import (
 from app.modules.planner.schemas import (
     ActivityCompleteRequest,
     ActivityReopenRequest,
-    ActivityStatusEnum,
     ProgressCorrectionRequest,
     ProgressKindEnum,
     ProgressListResponse,
     ProgressReportRequest,
     ProgressReportResponse,
-    ProgressStatusEnum,
     ProgressSummary,
     ProgressUnitEnum,
 )

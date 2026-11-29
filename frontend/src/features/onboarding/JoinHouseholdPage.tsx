@@ -1,4 +1,4 @@
-import { useState, useRef, type FormEvent } from 'react'
+import { useState, useRef, useEffect, type FormEvent } from 'react'
 import '../login/LoginPage.css'
 import './Onboarding.css'
 import {
@@ -24,6 +24,10 @@ export function JoinHouseholdPage({ onNavigate, onJoinedSuccess }: JoinHousehold
   const [activeToken, setActiveToken] = useState<string>('')
 
   const tokenInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    document.title = 'Join household · BreatheWise'
+  }, [])
 
   const handleReview = async (e: FormEvent) => {
     e.preventDefault()

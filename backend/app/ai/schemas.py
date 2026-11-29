@@ -16,11 +16,9 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from typing import TYPE_CHECKING, Annotated, Any, Literal
 from app.modules.planner.schemas import (
     ActivityStatusEnum,
     ProgressKindEnum,
-    ProgressStatusEnum,
     ProgressUnitEnum,
     SubjectTypeEnum,
     SupportedOperationEnum,

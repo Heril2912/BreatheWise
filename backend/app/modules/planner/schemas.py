@@ -346,7 +346,7 @@ class ActivityPermanentDeleteRequest(BaseModel):
     items: list[ActivityPermanentDeleteItem] = Field(min_length=1, max_length=50)
 
     @model_validator(mode="after")
-    def validate_unique_ids(self) -> "ActivityPermanentDeleteRequest":
+    def validate_unique_ids(self) -> ActivityPermanentDeleteRequest:
         ids = [item.activity_id for item in self.items]
         if len(ids) != len(set(ids)):
             raise ValueError("Duplicate activity_id values are not allowed.")

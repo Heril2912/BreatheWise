@@ -16,8 +16,8 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
-from urllib.parse import urlparse
 import wave
+from urllib.parse import urlparse
 
 import httpx
 

@@ -14,9 +14,11 @@ activity mutation transactions.
 
 from __future__ import annotations
 
+import hashlib
+import logging
+import uuid
 from datetime import UTC, date, datetime, timedelta
 from enum import Enum
-import hashlib
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -30,12 +32,15 @@ from app.ai.environmental_evaluator import (
 from app.ai.environmental_resolver import (
     GeoPoint,
     PlaceResolutionStatus,
+    PlaceSource,
     TimeResolutionStatus,
     resolve_place,
     resolve_time_window,
 )
 from app.ai.forecast_adapter import ForecastCoverageStatus, OpenMeteoAirQualityAdapter
 from app.ai.forecast_cache import ForecastCacheService
+
+logger = logging.getLogger(__name__)
 from app.ai.schemas import (
     ActivityContext,
     ActivitySettingEnum,
@@ -52,7 +57,10 @@ async def evaluate_proposal_environment(
     outcome: AssistantProposeResponse,
     activity_context: ActivityContext | None,
     household_timezone: str,
+    user_device_coordinates: GeoPoint | None = None,
+    user_device_label: str | None = None,
     household_coordinates: GeoPoint | None = None,
+    household_label: str | None = None,
     household_id: str | None = None,
     cache_service: ForecastCacheService | None = None,
     adapter: OpenMeteoAirQualityAdapter | None = None,
@@ -69,6 +77,13 @@ async def evaluate_proposal_environment(
         workflow_state="pending_proposal",
         activity_context=activity_context,
     )
+    logger.info(
+        "env_pipeline_eligibility operation=%s setting=%s eligible=%s reason=%s",
+        op_name,
+        activity_context.setting.value if activity_context else "unknown",
+        eligibility.eligible,
+        eligibility.reason,
+    )
 
     if not eligibility.eligible:
         return EnvironmentalEvaluationResult(
@@ -80,7 +95,10 @@ async def evaluate_proposal_environment(
     place = resolve_place(
         timezone=household_timezone,
         explicit_location_text=getattr(op, "location", None),
+        user_device_coordinates=user_device_coordinates,
+        user_device_label=user_device_label,
         household_coordinates=household_coordinates,
+        household_label=household_label,
         household_id=household_id,
     )
     time_window = resolve_time_window(
@@ -88,6 +106,28 @@ async def evaluate_proposal_environment(
         scheduled_start=getattr(op, "scheduled_start", None),
         scheduled_end=getattr(op, "scheduled_end", None),
         scheduled_date=getattr(op, "scheduled_date", None),
+    )
+
+    logger.info(
+        "env_pipeline_place_time place_status=%s place_source=%s time_status=%s",
+        place.status.value,
+        place.source.value,
+        time_window.status.value,
+    )
+
+    cid = uuid.uuid4().hex[:8]
+    interval_desc = (
+        f"{time_window.window_start_utc.isoformat()}..{time_window.window_end_utc.isoformat()}"
+        if time_window.window_start_utc and time_window.window_end_utc
+        else str(time_window.local_date or "unresolved")
+    )
+    logger.info(
+        "AQI_EVAL_START correlation_id=%s purpose=create_proposal provider=open-meteo-air-quality interval=%s timezone=%s convention=US_EPA cache=disabled place_status=%s place_source=%s",
+        cid,
+        interval_desc,
+        household_timezone,
+        place.status.value,
+        place.source.value,
     )
 
     if (
@@ -100,23 +140,65 @@ async def evaluate_proposal_environment(
             time_precision=time_window.status,
             recommendation=reason or "Insufficient location or schedule context for environmental evaluation.",
             evaluated_at=now,
+            request_id=cid,
         )
 
     cache = cache_service or ForecastCacheService()
-    cache_res = await cache.get_or_fetch_forecast(
-        db,
-        place=place,
-        time_window=time_window,
-        adapter=adapter,
-    )
+    try:
+        cache_res = await cache.get_or_fetch_forecast(
+            db,
+            place=place,
+            time_window=time_window,
+            adapter=adapter,
+            correlation_id=cid,
+        )
+    except TypeError:
+        cache_res = await cache.get_or_fetch_forecast(
+            db,
+            place=place,
+            time_window=time_window,
+            adapter=adapter,
+        )
 
-    return evaluate_environmental_advice(
+    eval_res = evaluate_environmental_advice(
         eligibility=eligibility,
         time_window=time_window,
         fact=cache_res.fact,
         coverage=cache_res.coverage if cache_res.fact is not None else ForecastCoverageStatus.UNAVAILABLE,
         evaluated_at=now,
     )
+    eval_res.request_id = cid
+    if place.coordinates is not None:
+        eval_res.requested_lat = round(place.coordinates.latitude, 4)
+        eval_res.requested_lon = round(place.coordinates.longitude, 4)
+    eval_res.location_label = place.label
+    if place.source == PlaceSource.EXPLICIT_ACTIVITY:
+        eval_res.location_source = "activity location"
+    elif place.source == PlaceSource.HOUSEHOLD_AREA:
+        eval_res.location_source = "household location"
+    elif place.source == PlaceSource.USER_DEVICE:
+        eval_res.location_source = "device location"
+
+    if cache_res.fact is not None:
+        eval_res.provider_name = "Open-Meteo Air Quality (CAMS)"
+        eval_res.data_kind = cache_res.fact.data_kind
+        sample_ts = cache_res.fact.sample_valid_times[0] if cache_res.fact.sample_valid_times else None
+        eval_res.sample_valid_time = sample_ts
+        if sample_ts is not None and time_window.window_start_utc is not None:
+            eval_res.sample_offset_minutes = round(
+                (sample_ts - time_window.window_start_utc).total_seconds() / 60.0
+            )
+        if cache_res.fact.returned_grid_location is not None:
+            eval_res.grid_lat = round(cache_res.fact.returned_grid_location.latitude, 4)
+            eval_res.grid_lon = round(cache_res.fact.returned_grid_location.longitude, 4)
+    logger.info(
+        "AQI_EVAL_DONE correlation_id=%s status=%s severity=%s requires_review=%s",
+        cid,
+        eval_res.status.value,
+        eval_res.advice_severity.value,
+        eval_res.requires_explicit_review,
+    )
+    return eval_res
 
 
 class AcceptanceDecision(str, Enum):
@@ -159,7 +241,10 @@ async def revalidate_environmental_basis_for_acceptance(
     outcome: AssistantProposeResponse,
     activity_context: ActivityContext | None,
     household_timezone: str,
+    user_device_coordinates: GeoPoint | None = None,
+    user_device_label: str | None = None,
     household_coordinates: GeoPoint | None = None,
+    household_label: str | None = None,
     household_id: str | None = None,
     cache_service: ForecastCacheService | None = None,
     adapter: OpenMeteoAirQualityAdapter | None = None,
@@ -222,12 +307,11 @@ def is_relevant_environmental_update(
     changed_keys = set((op.proposed_changes or {}).keys()) | set(op.clear_fields or [])
     if changed_keys & RELEVANT_UPDATE_FIELDS:
         return True
-    if activity_context is not None and activity_context.setting in (
-        ActivitySettingEnum.OUTDOOR,
-        ActivitySettingEnum.INDOOR,
-    ):
-        return True
-    return False
+    return bool(
+        activity_context is not None
+        and activity_context.setting
+        in (ActivitySettingEnum.OUTDOOR, ActivitySettingEnum.INDOOR)
+    )
 
 
 def build_effective_update_candidate(
@@ -262,7 +346,10 @@ async def evaluate_update_proposal_environment(
     op: UpdateActivityPreview,
     activity_context: ActivityContext | None,
     household_timezone: str,
+    user_device_coordinates: GeoPoint | None = None,
+    user_device_label: str | None = None,
     household_coordinates: GeoPoint | None = None,
+    household_label: str | None = None,
     household_id: str | None = None,
     cache_service: ForecastCacheService | None = None,
     adapter: OpenMeteoAirQualityAdapter | None = None,
@@ -296,6 +383,13 @@ async def evaluate_update_proposal_environment(
         scheduled_start=eff_start,
         scheduled_end=eff_end,
         scheduled_date=eff_date,
+    )
+
+    logger.info(
+        "env_pipeline_place_time place_status=%s place_source=%s time_status=%s",
+        place.status.value,
+        place.source.value,
+        time_window.status.value,
     )
 
     if (
@@ -541,25 +635,23 @@ def build_conditional_home_guidance(
 
 def classify_environmental_question(text: str) -> EnvironmentalQuestionKind | None:
     """Deterministically classify read-only environmental/home-guidance questions."""
+    import re
+
     low = text.strip().lower()
     if not low:
         return None
     # Do not intercept explicit scheduling/mutation commands
-    if any(
-        kw in low
-        for kw in (
-            "schedule ",
-            "add ",
-            "create ",
-            "book ",
-            "plan a ",
-            "move ",
-            "reschedule ",
-            "update ",
-            "cancel ",
-            "delete ",
-        )
+    if re.search(
+        r"\b(?:schedule|scheduled|add|create|book|move|reschedule|update|cancel|delete)\b",
+        low,
     ):
+        return None
+
+    is_question_or_info = low.endswith("?") or any(
+        low.startswith(p) or f" {p}" in low
+        for p in ("what ", "how ", "is ", "are ", "should ", "can ", "could ", "tell me ", "check ")
+    )
+    if not is_question_or_info:
         return None
 
     has_weather = any(w in low for w in ("weather", "temperature", "rain", "forecast"))
@@ -597,7 +689,10 @@ async def answer_environmental_question(
     text: str,
     question_kind: EnvironmentalQuestionKind,
     household_timezone: str,
+    user_device_coordinates: GeoPoint | None = None,
+    user_device_label: str | None = None,
     household_coordinates: GeoPoint | None = None,
+    household_label: str | None = None,
     household_id: str | None = None,
     cache_service: ForecastCacheService | None = None,
     adapter: OpenMeteoAirQualityAdapter | None = None,
@@ -608,7 +703,10 @@ async def answer_environmental_question(
     place = resolve_place(
         timezone=household_timezone,
         explicit_location_text=None,
+        user_device_coordinates=user_device_coordinates,
+        user_device_label=user_device_label,
         household_coordinates=household_coordinates,
+        household_label=household_label,
         household_id=household_id,
     )
     time_window = resolve_time_window(
@@ -640,9 +738,8 @@ async def answer_environmental_question(
                 place=place,
                 time_window=time_window,
                 adapter=adapter,
-                now=now,
             )
-            if cache_res.forecast and cache_res.forecast.facts:
+            if cache_res.fact is not None:
                 eval_res = evaluate_environmental_advice(
                     eligibility=evaluate_environmental_eligibility(
                         operation="create_activity",
@@ -651,10 +748,9 @@ async def answer_environmental_question(
                         activity_context=None,
                     ),
                     time_window=time_window,
-                    facts=cache_res.forecast.facts,
-                    coverage=cache_res.forecast.coverage,
+                    fact=cache_res.fact,
+                    coverage=cache_res.coverage,
                     evaluated_at=now,
-                    valid_until=cache_res.expires_at,
                 )
                 aqi_available = eval_res.aqi_value is not None
                 aqi_convention = eval_res.aqi_convention

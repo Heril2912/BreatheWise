@@ -11,15 +11,18 @@ Routes finalized text turns within an authorized conversation session through:
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 from app.ai.action_policy import (
     ConversationActionDecision,
@@ -49,10 +52,13 @@ from app.ai.schemas import (
     ConversationTurnRequestPayload,
     ConversationTurnResponse,
     InterpretationRequestPayload,
-    ProposalApplyResponse,
 )
 from app.ai.service import InterpretationService
-from app.ai.speech_formatter import SpeechFormatter, sanitize_speech_text, truncate_safely
+from app.ai.speech_formatter import (
+    SpeechFormatter,
+    sanitize_speech_text,
+    truncate_safely,
+)
 from app.ai.workflow_service import WorkflowService, ensure_utc
 from app.modules.identity.models import User
 from app.modules.planner.service import ActivityService
@@ -453,6 +459,9 @@ async def execute_finalized_turn(
         ask_before_saving=conv.ask_before_saving,
         policy_revision=conv.revision,
         expected_policy_revision=payload.expected_revision,
+        require_environmental_review=bool(
+            getattr(getattr(outcome, "environmental_review", None), "requires_explicit_review", False)
+        ),
     )
 
     if policy.decision == ConversationActionDecision.ELIGIBLE_FOR_AUTO_APPLY and isinstance(
@@ -473,7 +482,11 @@ async def execute_finalized_turn(
         ):
             op_name = "cancel"
         speech = SpeechFormatter.format_apply_outcome(
-            apply_res, activity_title=title, operation=op_name
+            apply_res,
+            activity_title=title,
+            operation=op_name,
+            env_review=getattr(outcome, "environmental_review", None),
+            tz_name=conv.timezone,
         )
         resp = ConversationTurnResponse(
             result_kind="applied",
@@ -502,6 +515,12 @@ async def execute_finalized_turn(
             if outcome.speech
             else truncate_safely(sanitize_speech_text(display))
         )
+        if settings.AQI_DIAGNOSTIC_LOGS:
+            logger.info(
+                "AQI_SPEECH_COMPOSED turn_id=%s kind=awaiting_confirmation text=%r",
+                payload.turn_id,
+                speakable,
+            )
         resp = ConversationTurnResponse(
             result_kind="awaiting_confirmation",
             conversation_id=conv.id,
@@ -548,6 +567,12 @@ async def execute_finalized_turn(
             if outcome.speech
             else truncate_safely(sanitize_speech_text(display))
         )
+        if settings.AQI_DIAGNOSTIC_LOGS:
+            logger.info(
+                "AQI_SPEECH_COMPOSED turn_id=%s kind=awaiting_confirmation text=%r",
+                payload.turn_id,
+                speakable,
+            )
         resp = ConversationTurnResponse(
             result_kind="query_result",
             conversation_id=conv.id,
@@ -580,6 +605,12 @@ async def execute_finalized_turn(
             if outcome.speech
             else truncate_safely(sanitize_speech_text(display))
         )
+        if settings.AQI_DIAGNOSTIC_LOGS:
+            logger.info(
+                "AQI_SPEECH_COMPOSED turn_id=%s kind=awaiting_confirmation text=%r",
+                payload.turn_id,
+                speakable,
+            )
         resp = ConversationTurnResponse(
             result_kind="no_action",
             conversation_id=conv.id,

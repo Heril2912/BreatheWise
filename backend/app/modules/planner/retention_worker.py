@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
 
 from app.core.config import settings
 from app.core.database import SessionLocal
@@ -61,7 +60,7 @@ def run_cleanup_iteration(
             logger.debug("Retention cleanup iteration ran: 0 eligible items found.")
         return stats
     except Exception as exc:
-        logger.error("Error during retention cleanup execution: %s", exc, exc_info=True)
+        logger.exception("Error during retention cleanup execution")
         return RetentionCleanupStats(
             dry_run=False,
             errors=[str(exc)],

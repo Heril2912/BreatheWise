@@ -1,4 +1,4 @@
-import { useState, useRef, type FormEvent } from 'react'
+import { useState, useRef, useEffect, type FormEvent } from 'react'
 import { PASSWORD_POLICY, validatePassword, validateEmail } from '../../shared/passwordPolicy'
 import { recoverUser } from '../../api/auth'
 import '../login/LoginPage.css'
@@ -30,6 +30,10 @@ export function RecoverPage({ onNavigate }: RecoverPageProps) {
   const codeInputRef = useRef<HTMLInputElement>(null)
   const passwordInputRef = useRef<HTMLInputElement>(null)
   const confirmPasswordInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    document.title = 'Recover access · BreatheWise'
+  }, [])
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()

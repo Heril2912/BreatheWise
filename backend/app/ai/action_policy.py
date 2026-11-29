@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict
 from app.ai.models import ConversationState
 from app.ai.schemas import (
     AssistantClarifyResponse,
+    AssistantEnvironmentalReadResponse,
     AssistantErrorResponse,
     AssistantInterpretationResponse,
     AssistantNoActionResponse,
@@ -89,7 +90,7 @@ def evaluate_conversation_action_policy(
             ask_before_saving=ask_before_saving,
         )
 
-    if isinstance(outcome, AssistantQueryResponse):
+    if isinstance(outcome, (AssistantQueryResponse, AssistantEnvironmentalReadResponse)):
         return ActionPolicyResult(
             decision=ConversationActionDecision.ANSWER_WITHOUT_MUTATION,
             requires_confirmation=False,

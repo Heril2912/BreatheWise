@@ -19,11 +19,9 @@ Responsibilities:
 
 from __future__ import annotations
 
-import json
 import logging
 import uuid
-from datetime import UTC, datetime
-from typing import Any
+from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, select, update
@@ -33,7 +31,6 @@ from app.ai.models import (
     ActivityFocus,
     AssistantClarification,
     AssistantProposal,
-    AssistantProposalState,
     AssistantWorkflow,
     ConversationTurn,
 )
@@ -190,8 +187,8 @@ class RetentionCleanupService:
                     stats.cleaned_idempotency_keys_count += act_stats["idempotency"]
             except Exception as exc:
                 db.rollback()
-                logger.error("Error purging activity %s: %s", act_id, str(exc), exc_info=True)
-                stats.errors.append(f"Activity {act_id}: {str(exc)}")
+                logger.exception("Error purging activity %s", act_id)
+                stats.errors.append(f"Activity {act_id}: {exc!s}")
 
         return stats
 
@@ -299,12 +296,15 @@ class RetentionCleanupService:
         clars = list(db.execute(clar_stmt).scalars().all())
         clars_cleaned = 0
         for clar in clars:
-            if clar.candidate_activity_ids and isinstance(clar.candidate_activity_ids, list):
-                if activity_id_str in clar.candidate_activity_ids:
-                    clar.candidate_activity_ids = [
-                        cid for cid in clar.candidate_activity_ids if cid != activity_id_str
-                    ]
-                    clars_cleaned += 1
+            if (
+                clar.candidate_activity_ids
+                and isinstance(clar.candidate_activity_ids, list)
+                and activity_id_str in clar.candidate_activity_ids
+            ):
+                clar.candidate_activity_ids = [
+                    cid for cid in clar.candidate_activity_ids if cid != activity_id_str
+                ]
+                clars_cleaned += 1
 
         # 7. Prune ConversationTurns containing purged activity title or ID
         # Drop affected contextual turn rather than guessing at misleading rewrite

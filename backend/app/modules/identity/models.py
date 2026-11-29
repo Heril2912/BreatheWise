@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -29,6 +29,20 @@ class User(Base):
     )
     recovery_codes_acknowledged_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    device_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    device_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    device_accuracy_meters: Mapped[float | None] = mapped_column(Float, nullable=True)
+    device_location_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    device_location_label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    device_location_acquired_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    device_location_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    device_location_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, nullable=False
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False

@@ -5,7 +5,6 @@ and their derived context records (progress reports, events, proposals, focus, c
 """
 
 import argparse
-import json
 import logging
 import sys
 import uuid

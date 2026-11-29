@@ -19,9 +19,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app.ai.environmental_evaluator import EnvironmentalEvaluationResult
 from app.ai.models import (
     AssistantClarification,
     AssistantClarificationState,
@@ -31,21 +32,15 @@ from app.ai.models import (
     AssistantWorkflowState,
     utc_now,
 )
-from app.ai.environmental_evaluator import EnvironmentalEvaluationResult
 from app.ai.schemas import (
     ActivityContext,
     AssistantClarifyResponse,
-    AssistantErrorResponse,
-    AssistantInterpretationResponse,
-    AssistantNoActionResponse,
     AssistantProposeResponse,
-    AssistantQueryResponse,
-    CandidateActivitySummary,
     CancelActivityPreview,
+    CandidateActivitySummary,
     CompleteActivityPreview,
     CorrectProgressPreview,
     CreateActivityPreview,
-    InterpretationContextEnvelope,
     ProposalApplyResponse,
     ProposalRejectResponse,
     ReopenActivityPreview,
@@ -55,7 +50,11 @@ from app.ai.schemas import (
 )
 from app.core.config import settings
 from app.modules.identity.models import User
-from app.modules.planner.models import Activity, ActivityProgressReport, ActivityStatus, ProgressStatus
+from app.modules.planner.models import (
+    Activity,
+    ActivityStatus,
+)
+from app.modules.planner.progress_service import ProgressService
 from app.modules.planner.schemas import (
     ActivityCompleteRequest,
     ActivityReopenRequest,
@@ -69,7 +68,6 @@ from app.modules.planner.schemas import (
     SubjectTypeEnum,
 )
 from app.modules.planner.service import ActivityService
-from app.modules.planner.progress_service import ProgressService
 
 logger = logging.getLogger(__name__)
 
@@ -736,7 +734,7 @@ class WorkflowService:
                 )
             except Exception as exc:
                 raise HTTPException(
-                    status_code=422, detail=f"Domain validation failed on create: {str(exc)}"
+                    status_code=422, detail=f"Domain validation failed on create: {exc!s}"
                 )
 
             # Re-verify subject write permission
@@ -796,7 +794,7 @@ class WorkflowService:
                 )
             except Exception as exc:
                 raise HTTPException(
-                    status_code=422, detail=f"Domain validation failed on update: {str(exc)}"
+                    status_code=422, detail=f"Domain validation failed on update: {exc!s}"
                 )
 
             # Apply via ActivityService.update_activity
@@ -847,11 +845,10 @@ class WorkflowService:
                 )
             except Exception as exc:
                 raise HTTPException(
-                    status_code=422, detail=f"Domain validation failed on progress report: {str(exc)}"
+                    status_code=422, detail=f"Domain validation failed on progress report: {exc!s}"
                 )
 
-            # Apply via ProgressService.report_progress
-            report, _ = ProgressService.report_progress(
+            ProgressService.report_progress(
                 db=db,
                 household_id=household_id,
                 activity_id=target_act.id,
@@ -905,11 +902,10 @@ class WorkflowService:
                 )
             except Exception as exc:
                 raise HTTPException(
-                    status_code=422, detail=f"Domain validation failed on progress correction: {str(exc)}"
+                    status_code=422, detail=f"Domain validation failed on progress correction: {exc!s}"
                 )
 
-            # Apply via ProgressService.correct_progress
-            new_report = ProgressService.correct_progress(
+            ProgressService.correct_progress(
                 db=db,
                 household_id=household_id,
                 activity_id=target_act.id,
@@ -1051,6 +1047,7 @@ class WorkflowService:
             )
             # Invalidate any granted travel consent on lifecycle cancellation when table is present
             from sqlalchemy import inspect as sa_inspect
+
             from app.modules.journeys.models import ActivityTravelConsent
             from app.modules.journeys.service import TravelConsentService
 

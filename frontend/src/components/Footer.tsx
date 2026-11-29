@@ -168,29 +168,18 @@ export function Footer({ onNavigate, isLoggedIn = false }: FooterProps) {
                 onMouseEnter={(e) => (e.currentTarget.style.color = 'var(--bw-color-footer-text, #F2F4F1)')}
                 onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--bw-color-footer-muted, #B4B8B2)')}
               >
-                Family Day Planner
+                Daily Planner
               </a>
             </li>
             <li>
               <a
-                href="/journeys"
-                onClick={(e) => handleProductNav(e, '/journeys')}
+                href="/assistant"
+                onClick={(e) => handleProductNav(e, '/assistant')}
                 style={linkStyle}
                 onMouseEnter={(e) => (e.currentTarget.style.color = 'var(--bw-color-footer-text, #F2F4F1)')}
                 onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--bw-color-footer-muted, #B4B8B2)')}
               >
-                Sustainable Journeys
-              </a>
-            </li>
-            <li>
-              <a
-                href="/home-air"
-                onClick={(e) => handleProductNav(e, '/home-air')}
-                style={linkStyle}
-                onMouseEnter={(e) => (e.currentTarget.style.color = 'var(--bw-color-footer-text, #F2F4F1)')}
-                onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--bw-color-footer-muted, #B4B8B2)')}
-              >
-                Home Air Action Plan
+                Voice &amp; Air Assistant
               </a>
             </li>
           </ul>

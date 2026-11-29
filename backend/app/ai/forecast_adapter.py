@@ -9,6 +9,8 @@ Never sends private household/conversation data.
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import Any
@@ -24,6 +26,9 @@ from app.ai.environmental_resolver import (
     ResolvedTimeWindow,
     TimeResolutionStatus,
 )
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 OPEN_METEO_AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 DEFAULT_AQI_CONVENTION = "US_EPA"
@@ -201,6 +206,7 @@ class OpenMeteoAirQualityAdapter:
         place: ResolvedPlace,
         time_window: ResolvedTimeWindow,
         aqi_convention: str = DEFAULT_AQI_CONVENTION,
+        correlation_id: str | None = None,
     ) -> ForecastRetrievalResult:
         if place.status != PlaceResolutionStatus.RESOLVED or place.coordinates is None:
             return ForecastRetrievalResult(
@@ -224,22 +230,74 @@ class OpenMeteoAirQualityAdapter:
             "forecast_days": DEFAULT_FORECAST_DAYS,
         }
 
+        cid = correlation_id or "no-cid"
+        coord_diag = (
+            f" req_lat={params['latitude']} req_lon={params['longitude']}"
+            if settings.AQI_DIAGNOSTIC_LOGS
+            else ""
+        )
+
         owns_client = self._client is None
         client = self._client or httpx.AsyncClient(timeout=DEFAULT_TIMEOUT)
         try:
             last_error: str | None = None
             for attempt in range(1, MAX_ATTEMPTS + 1):
+                t0 = time.perf_counter()
+                logger.info(
+                    "AQI_FETCH_START correlation_id=%s provider=open-meteo-air-quality attempt=%d%s",
+                    cid,
+                    attempt,
+                    coord_diag,
+                )
                 try:
                     resp = await client.get(OPEN_METEO_AIR_QUALITY_URL, params=params)
+                    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
                     if resp.status_code == 200:
                         payload = resp.json()
-                        return normalize_open_meteo_response(
+                        norm = normalize_open_meteo_response(
                             payload=payload,
                             requested_location=place.coordinates,
                             time_window=time_window,
                             retrieved_at=datetime.now(UTC),
                             aqi_convention=aqi_convention,
                         )
+                        if norm.ok and norm.fact is not None:
+                            grid_diag = ""
+                            if settings.AQI_DIAGNOSTIC_LOGS and norm.fact.returned_grid_location is not None:
+                                grid_diag = (
+                                    f" grid_lat={norm.fact.returned_grid_location.latitude}"
+                                    f" grid_lon={norm.fact.returned_grid_location.longitude}"
+                                )
+                            sample_t = (
+                                norm.fact.sample_valid_times[0].isoformat()
+                                if norm.fact.sample_valid_times
+                                else "none"
+                            )
+                            logger.info(
+                                "AQI_FETCH_OK correlation_id=%s status=200 elapsed_ms=%s coverage=%s sample_time=%s us_aqi=%s source=%s%s",
+                                cid,
+                                elapsed_ms,
+                                norm.coverage.value,
+                                sample_t,
+                                norm.fact.variables.get("us_aqi"),
+                                norm.fact.provider_id,
+                                grid_diag,
+                            )
+                        else:
+                            logger.warning(
+                                "AQI_FETCH_FAILED correlation_id=%s status=200 elapsed_ms=%s error=%s",
+                                cid,
+                                elapsed_ms,
+                                norm.error_reason,
+                            )
+                        return norm
+                    logger.warning(
+                        "AQI_FETCH_FAILED correlation_id=%s status=%d elapsed_ms=%s attempt=%d",
+                        cid,
+                        resp.status_code,
+                        elapsed_ms,
+                        attempt,
+                    )
                     if resp.status_code in RETRYABLE_STATUS_CODES and attempt < MAX_ATTEMPTS:
                         await asyncio.sleep(0.1)
                         continue
@@ -249,7 +307,15 @@ class OpenMeteoAirQualityAdapter:
                         error_reason=f"Provider returned HTTP {resp.status_code}.",
                     )
                 except (httpx.TimeoutException, httpx.ConnectError) as exc:
+                    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
                     last_error = f"Provider request failed: {type(exc).__name__}"
+                    logger.warning(
+                        "AQI_FETCH_FAILED correlation_id=%s error=%s elapsed_ms=%s attempt=%d",
+                        cid,
+                        type(exc).__name__,
+                        elapsed_ms,
+                        attempt,
+                    )
                     if attempt < MAX_ATTEMPTS:
                         await asyncio.sleep(0.1)
                         continue

@@ -6,6 +6,7 @@ import {
   DualRailSidebar,
   type WorkspaceNavId,
 } from '../navigation/DualRailSidebar'
+import { resolveWorkspaceNavTitle } from '../../shared/navigation'
 import './AdminDashboardPage.css'
 
 export interface SharedHouseholdContext {
@@ -37,29 +38,6 @@ interface HouseholdShellProps {
 }
 
 const SIDEBAR_STORAGE_KEY = 'bw_sidebar_expanded'
-
-function getPageTitleForNav(nav: WorkspaceNavId, explicit?: string): string {
-  if (explicit) return explicit
-  switch (nav) {
-    case 'assistant':
-      return 'Assistant'
-    case 'planner':
-      return 'Planner'
-    case 'journeys':
-      return 'Journeys'
-    case 'home-air':
-      return 'Home Air'
-    case 'household':
-    case 'members':
-      return 'Household'
-    case 'profiles':
-      return 'Profiles'
-    case 'privacy':
-      return 'Privacy'
-    default:
-      return 'Overview'
-  }
-}
 
 export function HouseholdShell({
   household = { id: 'default', name: 'My Household', timezone: 'UTC' },
@@ -213,7 +191,11 @@ export function HouseholdShell({
 
   const isSidebarExpanded =
     viewportMode === 'desktop' ? desktopExpanded : tabletExpanded
-  const resolvedPageTitle = getPageTitleForNav(activeNav, pageTitle)
+  const resolvedPageTitle = resolveWorkspaceNavTitle(activeNav, pageTitle)
+
+  useEffect(() => {
+    document.title = `${resolvedPageTitle} · BreatheWise`
+  }, [resolvedPageTitle])
 
   return (
     <div
@@ -228,7 +210,7 @@ export function HouseholdShell({
               : 'collapsed'
       }
     >
-      <a href="#household-main-content" className="skip-link">
+      <a href="#household-main-content" className="bw-skip-link">
         Skip to main content
       </a>
 

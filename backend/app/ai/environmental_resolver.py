@@ -26,6 +26,7 @@ class PlaceResolutionStatus(str, Enum):
 class PlaceSource(str, Enum):
     EXPLICIT_ACTIVITY = "explicit_activity"
     CONFIRMED_WORKFLOW = "confirmed_workflow"
+    USER_DEVICE = "user_device"
     HOUSEHOLD_AREA = "household_area"
     NONE = "none"
 
@@ -96,6 +97,8 @@ def resolve_place(
     explicit_coordinates: GeoPoint | None = None,
     confirmed_workflow_coordinates: GeoPoint | None = None,
     confirmed_workflow_label: str | None = None,
+    user_device_coordinates: GeoPoint | None = None,
+    user_device_label: str | None = None,
     household_coordinates: GeoPoint | None = None,
     household_label: str | None = None,
     household_id: str | None = None,
@@ -104,8 +107,9 @@ def resolve_place(
     Resolve place deterministically using strict precedence:
     1. Explicit permitted activity place (coordinates).
     2. Confirmed place from the same active workflow.
-    3. Household area (only when no unresolved explicit destination was given).
-    4. Unresolved/ambiguous.
+    3. User device-derived fallback (when enabled, approximate).
+    4. Authorized household area (only when no unresolved explicit destination was given).
+    5. Unresolved/ambiguous.
     """
     if explicit_coordinates is not None:
         return ResolvedPlace(
@@ -132,6 +136,16 @@ def resolve_place(
             source=PlaceSource.CONFIRMED_WORKFLOW,
             coordinates=confirmed_workflow_coordinates,
             label=confirmed_workflow_label,
+            timezone=timezone,
+            is_approximate=True,
+        )
+
+    if user_device_coordinates is not None:
+        return ResolvedPlace(
+            status=PlaceResolutionStatus.RESOLVED,
+            source=PlaceSource.USER_DEVICE,
+            coordinates=user_device_coordinates,
+            label=user_device_label or "Approximate device area (fallback)",
             timezone=timezone,
             is_approximate=True,
         )

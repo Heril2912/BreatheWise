@@ -1,10 +1,21 @@
-import { useState, useEffect, type FormEvent } from 'react'
+import { useState, useEffect, useRef, type FormEvent } from 'react'
 import {
+  clearMyLocation,
+  getMyLocation,
+  updateMyLocation,
+  type UserLocationResponse,
+} from '../../api/auth'
+import {
+  clearHouseholdLocation,
+  getHouseholdLocation,
   getPrivacyPreferences,
+  updateHouseholdLocation,
   updatePrivacyPreferences,
+  type HouseholdLocationResponse,
   type PrivacyPreferenceResponse,
   type MemberDirectoryEntry,
 } from '../../api/households'
+import { acquireAndSaveDeviceLocation } from '../../shared/deviceLocation'
 import '../household/AdminDashboardPage.css'
 
 interface HouseholdPrivacyModalProps {
@@ -33,20 +44,66 @@ export function HouseholdPrivacyModal({
   const [isSaving, setIsSaving] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [statusType, setStatusType] = useState<'error' | 'success' | 'info'>('info')
+  const [userLocation, setUserLocation] = useState<UserLocationResponse | null>(null)
+  const [householdLocation, setHouseholdLocation] = useState<HouseholdLocationResponse | null>(null)
+  const [locationBusy, setLocationBusy] = useState(false)
+  const [locationMessage, setLocationMessage] = useState<string | null>(null)
+  const [manualLat, setManualLat] = useState('')
+  const [manualLon, setManualLon] = useState('')
+  const [manualLabel, setManualLabel] = useState('')
+  const [locationMode, setLocationMode] = useState<'auto' | 'manual' | 'off'>('auto')
+  const closeBtnRef = useRef<HTMLButtonElement>(null)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    if (!isOpen) return
+    previousFocusRef.current = document.activeElement as HTMLElement | null
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSaving && !locationBusy) {
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    setTimeout(() => closeBtnRef.current?.focus(), 0)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      previousFocusRef.current?.focus?.()
+    }
+  }, [isOpen, isSaving, locationBusy, onClose])
 
   const otherMembers = members.filter((m) => !m.is_current_user)
 
   useEffect(() => {
     let ignore = false
     if (isOpen) {
-      getPrivacyPreferences(householdId)
-        .then((data) => {
+      Promise.all([
+        getPrivacyPreferences(householdId),
+        getMyLocation().catch(() => null),
+        getHouseholdLocation(householdId).catch(() => null),
+      ])
+        .then(([data, uLoc, hLoc]) => {
           if (!ignore) {
             setPref(data)
             setVisibility(data.detail_visibility)
             setAllowMatching(data.allow_matching)
             setAllowBusyTime(data.allow_busy_time)
             setSelectedAdults(data.selected_adult_ids || [])
+            setUserLocation(uLoc)
+            setHouseholdLocation(hLoc)
+            if (uLoc) {
+              if (!uLoc.device_location_enabled) {
+                setLocationMode('off')
+              } else if (uLoc.source === 'manual_approximate') {
+                setLocationMode('manual')
+              } else {
+                setLocationMode('auto')
+              }
+            }
+            if (uLoc?.approximate_latitude != null && uLoc?.approximate_longitude != null) {
+              setManualLat(uLoc.approximate_latitude.toFixed(2))
+              setManualLon(uLoc.approximate_longitude.toFixed(2))
+              setManualLabel(uLoc.label || '')
+            }
             setIsLoading(false)
           }
         })
@@ -90,9 +147,7 @@ export function HouseholdPrivacyModal({
       setPref(updated)
       setStatusType('success')
       setStatusMessage('Privacy preferences saved successfully.')
-      setTimeout(() => {
-        setStatusMessage(null)
-      }, 3000)
+      onClose()
     } catch (err: unknown) {
       setStatusType('error')
       setStatusMessage(
@@ -378,8 +433,386 @@ export function HouseholdPrivacyModal({
               </label>
             </div>
 
+            {/* Location Section */}
+            <div
+              style={{
+                padding: '0.9rem',
+                borderRadius: '0.75rem',
+                border: '1px solid rgba(255,255,255,0.12)',
+                marginBottom: '1.25rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.65rem',
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: '0.9375rem', color: 'var(--bw-color-text, #F2F4F1)' }}>
+                Location
+              </h3>
+              <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--bw-color-text-muted, #B4B8B2)', lineHeight: 1.4 }}>
+                Used for local weather and air-quality forecasts.
+              </p>
+
+              {locationMessage && (
+                <div style={{ fontSize: '0.78rem', color: 'var(--bw-color-text, #F2F4F1)' }}>
+                  {locationMessage}
+                </div>
+              )}
+
+              <div style={{ fontSize: '0.8125rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                <span>
+                  {userLocation?.device_location_enabled === false
+                    ? 'Location disabled'
+                    : userLocation?.has_location
+                      ? userLocation.source === 'manual_approximate'
+                        ? userLocation.label || 'Saved manual location'
+                        : 'Saved device location'
+                      : 'No location saved'}
+                </span>
+                {userLocation?.updated_at && userLocation?.has_location && (
+                  <span style={{ fontSize: '0.75rem', color: 'var(--bw-color-text-muted, #B4B8B2)' }}>
+                    Updated {new Date(userLocation.updated_at).toLocaleString()}
+                  </span>
+                )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.25rem' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer' }}>
+                    <input
+                      type="radio"
+                      name="bw-location-mode"
+                      checked={locationMode === 'auto'}
+                      disabled={locationBusy}
+                      onChange={() => {
+                        setLocationMode('auto')
+                        setLocationMessage(null)
+                      }}
+                    />
+                    <span>Automatic (use device location)</span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer' }}>
+                    <input
+                      type="radio"
+                      name="bw-location-mode"
+                      checked={locationMode === 'manual'}
+                      disabled={locationBusy}
+                      onChange={() => {
+                        setLocationMode('manual')
+                        setLocationMessage(null)
+                      }}
+                    />
+                    <span>Manual (enter approximate coordinates)</span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer' }}>
+                    <input
+                      type="radio"
+                      name="bw-location-mode"
+                      checked={locationMode === 'off'}
+                      disabled={locationBusy}
+                      onChange={async () => {
+                        setLocationMode('off')
+                        setLocationBusy(true)
+                        setLocationMessage(null)
+                        try {
+                          const res = await updateMyLocation({ device_location_enabled: false })
+                          setUserLocation(res)
+                          setLocationMessage('Location disabled and saved location cleared.')
+                        } catch (err) {
+                          setLocationMessage(err instanceof Error ? err.message : 'Failed to disable location.')
+                        } finally {
+                          setLocationBusy(false)
+                        }
+                      }}
+                    />
+                    <span>Off (do not use saved location)</span>
+                  </label>
+                </div>
+
+                {locationMode === 'auto' && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.35rem' }}>
+                    <button
+                      type="button"
+                      disabled={locationBusy}
+                      style={{
+                        padding: '0.42rem 0.85rem',
+                        borderRadius: '9999px',
+                        border: '1px solid rgba(255, 201, 40, 0.5)',
+                        background: 'rgba(255, 201, 40, 0.14)',
+                        color: '#FFC928',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                      onClick={async () => {
+                        setLocationBusy(true)
+                        setLocationMessage(null)
+                        const res = await acquireAndSaveDeviceLocation()
+                        if (res.ok && res.location) {
+                          setUserLocation(res.location)
+                          setLocationMessage('Saved device location updated.')
+                        } else {
+                          setLocationMessage(res.message || 'Could not acquire device location.')
+                        }
+                        setLocationBusy(false)
+                      }}
+                    >
+                      {locationBusy ? 'Updating...' : 'Update from device'}
+                    </button>
+                    {userLocation?.has_location && (
+                      <button
+                        type="button"
+                        disabled={locationBusy}
+                        style={{
+                          padding: '0.42rem 0.85rem',
+                          borderRadius: '9999px',
+                          border: '1px solid rgba(248, 113, 113, 0.35)',
+                          background: 'transparent',
+                          color: '#FCA5A5',
+                          fontSize: '0.78rem',
+                          cursor: 'pointer',
+                        }}
+                        onClick={async () => {
+                          setLocationBusy(true)
+                          setLocationMessage(null)
+                          try {
+                            const res = await clearMyLocation()
+                            setUserLocation(res)
+                            setLocationMessage('Saved location removed.')
+                          } catch (err) {
+                            setLocationMessage(err instanceof Error ? err.message : 'Failed to remove location.')
+                          } finally {
+                            setLocationBusy(false)
+                          }
+                        }}
+                      >
+                        Remove location
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {locationMode === 'manual' && (
+                  <div
+                    style={{
+                      marginTop: '0.45rem',
+                      paddingTop: '0.55rem',
+                      borderTop: '1px solid rgba(255,255,255,0.08)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.45rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="-90"
+                        max="90"
+                        placeholder="Latitude (-90 to 90)"
+                        aria-label="Manual latitude"
+                        value={manualLat}
+                        onChange={(e) => setManualLat(e.target.value)}
+                        disabled={locationBusy}
+                        style={{ flex: '1 1 120px', minWidth: 0, padding: '0.35rem 0.5rem', borderRadius: '0.4rem', border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(0,0,0,0.2)', color: 'inherit' }}
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="-180"
+                        max="180"
+                        placeholder="Longitude (-180 to 180)"
+                        aria-label="Manual longitude"
+                        value={manualLon}
+                        onChange={(e) => setManualLon(e.target.value)}
+                        disabled={locationBusy}
+                        style={{ flex: '1 1 120px', minWidth: 0, padding: '0.35rem 0.5rem', borderRadius: '0.4rem', border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(0,0,0,0.2)', color: 'inherit' }}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        placeholder="Area label (optional)"
+                        aria-label="Manual area label"
+                        value={manualLabel}
+                        onChange={(e) => setManualLabel(e.target.value)}
+                        disabled={locationBusy}
+                        style={{ flex: '1 1 160px', minWidth: 0, padding: '0.35rem 0.5rem', borderRadius: '0.4rem', border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(0,0,0,0.2)', color: 'inherit' }}
+                      />
+                      <button
+                        type="button"
+                        disabled={locationBusy}
+                        style={{
+                          padding: '0.42rem 0.85rem',
+                          borderRadius: '9999px',
+                          border: '1px solid rgba(255, 201, 40, 0.5)',
+                          background: 'rgba(255, 201, 40, 0.14)',
+                          color: '#FFC928',
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                        onClick={async () => {
+                          const latNum = Number(manualLat)
+                          const lonNum = Number(manualLon)
+                          if (
+                            !Number.isFinite(latNum) ||
+                            !Number.isFinite(lonNum) ||
+                            latNum < -90 ||
+                            latNum > 90 ||
+                            lonNum < -180 ||
+                            lonNum > 180
+                          ) {
+                            setLocationMessage('Enter valid latitude (-90 to 90) and longitude (-180 to 180).')
+                            return
+                          }
+                          const lat2 = Math.round(latNum * 100) / 100
+                          const lon2 = Math.round(lonNum * 100) / 100
+                          setLocationBusy(true)
+                          setLocationMessage(null)
+                          try {
+                            const res = await updateMyLocation({
+                              latitude: lat2,
+                              longitude: lon2,
+                              source: 'manual_approximate',
+                              label: manualLabel.trim() || 'Saved manual location',
+                              device_location_enabled: true,
+                            })
+                            setUserLocation(res)
+                            setManualLat(lat2.toFixed(2))
+                            setManualLon(lon2.toFixed(2))
+                            setLocationMessage('Manual location saved.')
+                          } catch (err) {
+                            setLocationMessage(err instanceof Error ? err.message : 'Failed to save manual location.')
+                          } finally {
+                            setLocationBusy(false)
+                          }
+                        }}
+                      >
+                        {locationBusy ? 'Saving...' : 'Save manual location'}
+                      </button>
+                      {userLocation?.has_location && (
+                        <button
+                          type="button"
+                          disabled={locationBusy}
+                          style={{
+                            padding: '0.42rem 0.85rem',
+                            borderRadius: '9999px',
+                            border: '1px solid rgba(248, 113, 113, 0.35)',
+                            background: 'transparent',
+                            color: '#FCA5A5',
+                            fontSize: '0.78rem',
+                            cursor: 'pointer',
+                          }}
+                          onClick={async () => {
+                            setLocationBusy(true)
+                            setLocationMessage(null)
+                            try {
+                              const res = await clearMyLocation()
+                              setUserLocation(res)
+                              setLocationMessage('Saved location removed.')
+                            } catch (err) {
+                              setLocationMessage(err instanceof Error ? err.message : 'Failed to remove location.')
+                            } finally {
+                              setLocationBusy(false)
+                            }
+                          }}
+                        >
+                          Remove location
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {(householdLocation?.can_edit || householdLocation?.has_location) && (
+                <div style={{ fontSize: '0.8125rem', display: 'flex', flexDirection: 'column', gap: '0.3rem', marginTop: '0.35rem', paddingTop: '0.5rem', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                  <strong>Household Default Area</strong>
+                  <span>
+                    {householdLocation?.has_location
+                      ? householdLocation.label || 'Saved household area'
+                      : 'Not set'}
+                  </span>
+                  {householdLocation?.can_edit && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.2rem' }}>
+                      {userLocation?.has_location &&
+                        userLocation.approximate_latitude != null &&
+                        userLocation.approximate_longitude != null && (
+                          <button
+                            type="button"
+                            disabled={locationBusy}
+                            style={{
+                              padding: '0.38rem 0.78rem',
+                              borderRadius: '9999px',
+                              border: '1px solid rgba(255, 255, 255, 0.18)',
+                              background: 'rgba(255, 255, 255, 0.06)',
+                              color: 'var(--bw-color-text, #F2F4F1)',
+                              fontSize: '0.76rem',
+                              cursor: 'pointer',
+                            }}
+                            onClick={async () => {
+                              setLocationBusy(true)
+                              setLocationMessage(null)
+                              try {
+                                const res = await updateHouseholdLocation(householdId, {
+                                  latitude: userLocation.approximate_latitude!,
+                                  longitude: userLocation.approximate_longitude!,
+                                  label: 'Household default area',
+                                })
+                                setHouseholdLocation(res)
+                                setLocationMessage('Household default area updated.')
+                              } catch (err) {
+                                setLocationMessage(
+                                  err instanceof Error ? err.message : 'Failed to update household location.'
+                                )
+                              } finally {
+                                setLocationBusy(false)
+                              }
+                            }}
+                          >
+                            Use my location as household default
+                          </button>
+                        )}
+                      {householdLocation.has_location && (
+                        <button
+                          type="button"
+                          disabled={locationBusy}
+                          style={{
+                            padding: '0.38rem 0.78rem',
+                            borderRadius: '9999px',
+                            border: '1px solid rgba(248, 113, 113, 0.35)',
+                            background: 'transparent',
+                            color: '#FCA5A5',
+                            fontSize: '0.76rem',
+                            cursor: 'pointer',
+                          }}
+                          onClick={async () => {
+                            setLocationBusy(true)
+                            setLocationMessage(null)
+                            try {
+                              const res = await clearHouseholdLocation(householdId)
+                              setHouseholdLocation(res)
+                              setLocationMessage('Household default area removed.')
+                            } catch (err) {
+                              setLocationMessage(
+                                err instanceof Error ? err.message : 'Failed to remove household location.'
+                              )
+                            } finally {
+                              setLocationBusy(false)
+                            }
+                          }}
+                        >
+                          Remove household default
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
               <button
+                ref={closeBtnRef}
                 type="button"
                 className="inline-action-btn"
                 onClick={onClose}

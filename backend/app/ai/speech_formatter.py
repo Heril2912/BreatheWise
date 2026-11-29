@@ -24,15 +24,12 @@ from __future__ import annotations
 
 import logging
 import re
-import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field
-
 from app.ai.schemas import (
-    ActivityQueryMatch,
     AssistantClarifyResponse,
+    AssistantEnvironmentalReadResponse,
     AssistantErrorResponse,
     AssistantNoActionResponse,
     AssistantProposeResponse,
@@ -46,7 +43,6 @@ from app.ai.schemas import (
     ProposalRejectResponse,
     ReopenActivityPreview,
     ReportProgressPreview,
-    ScheduleTypeEnum,
     SpeechMetadata,
     UpdateActivityPreview,
     ValidatedPreviewOperation,
@@ -148,10 +144,114 @@ def format_quantity(amount: float, unit: str) -> str:
     return f"{amt_str} {unit_lower}"
 
 
+_ENV_CATEGORY_TEMPLATES: dict[str, str] = {
+    "good": "Air quality {prep} {subject} is forecast to be good.",
+    "moderate": "Air quality {prep} {subject} is forecast to be moderate.",
+    "unhealthy_for_sensitive_groups": (
+        "Air quality {prep} {subject} may be unhealthy for sensitive groups. "
+        "If you're sensitive to air pollution, consider an indoor activity."
+    ),
+    "unhealthy": (
+        "Air quality {prep} {subject} is forecast to be unhealthy. "
+        "Consider moving your activity indoors."
+    ),
+    "very_unhealthy": (
+        "Air quality {prep} {subject} is forecast to be very unhealthy. "
+        "Avoid outdoor exercise and consider an indoor alternative."
+    ),
+    "hazardous": (
+        "Air quality {prep} {subject} is forecast to be hazardous. "
+        "Avoid going outside if possible."
+    ),
+}
+
+
+def _build_activity_time_subject(
+    *,
+    activity_title: str | None = None,
+    scheduled_start: datetime | None = None,
+    scheduled_date: date | None = None,
+    tz_name: str | None = None,
+    now: datetime | None = None,
+) -> str:
+    """Build a concise, bounded activity + relative date/time phrase in tz_name."""
+    title = sanitize_speech_text(activity_title) if activity_title else "activity"
+    base = f"your {title.lower()}" if not title.lower().startswith("your ") else title.lower()
+    try:
+        tz = ZoneInfo(tz_name) if tz_name else UTC
+    except (ZoneInfoNotFoundError, ValueError):
+        tz = UTC
+
+    ref_now = (now or datetime.now(UTC)).astimezone(tz)
+    today = ref_now.date()
+    tomorrow = today + timedelta(days=1)
+
+    if scheduled_start is not None:
+        local_dt = scheduled_start.replace(tzinfo=tz) if scheduled_start.tzinfo is None else scheduled_start.astimezone(tz)
+        d = local_dt.date()
+        hr = local_dt.hour
+        tod = "morning" if hr < 12 else ("afternoon" if hr < 17 else ("evening" if hr < 20 else "tonight"))
+        if d == today:
+            return f"{base} tonight" if tod == "tonight" else f"{base} this {tod}"
+        if d == tomorrow:
+            return f"{base} tomorrow {tod}" if tod != "tonight" else f"{base} tomorrow night"
+        return f"{base} on {local_dt.strftime('%B')} {local_dt.day}"
+
+    if scheduled_date is not None:
+        if scheduled_date == today:
+            return f"{base} today"
+        if scheduled_date == tomorrow:
+            return f"{base} tomorrow"
+        return f"{base} on {scheduled_date.strftime('%B')} {scheduled_date.day}"
+
+    return base
+
+
 class SpeechFormatter:
     """
     Deterministic factual formatter producing concise, speakable text from validated response objects.
     """
+
+    @classmethod
+    def format_environmental_speech_summary(
+        cls,
+        env_review: object,
+        *,
+        activity_title: str | None = None,
+        scheduled_start: datetime | None = None,
+        scheduled_date: date | None = None,
+        tz_name: str | None = None,
+        now: datetime | None = None,
+    ) -> str | None:
+        """Deterministically map a validated environmental result to concise speech."""
+        if env_review is None:
+            return None
+        status_val = getattr(env_review, "status", None)
+        status_str = status_val.value if hasattr(status_val, "value") else str(status_val or "")
+        if status_str == "not_needed":
+            return None
+
+        subject = _build_activity_time_subject(
+            activity_title=activity_title,
+            scheduled_start=scheduled_start,
+            scheduled_date=scheduled_date,
+            tz_name=tz_name,
+            now=now,
+        )
+        if status_str in ("invalid_or_missing_data", "insufficient_context", "stale"):
+            return f"I couldn't check the air quality for {subject}."
+
+        cat_val = getattr(env_review, "official_category", None)
+        cat_str = cat_val.value if hasattr(cat_val, "value") else (str(cat_val) if cat_val else "")
+        template = _ENV_CATEGORY_TEMPLATES.get(cat_str)
+        if not template:
+            return None
+
+        offset = getattr(env_review, "sample_offset_minutes", None)
+        tp_val = getattr(env_review, "time_precision", None)
+        tp_str = tp_val.value if hasattr(tp_val, "value") else str(tp_val or "")
+        prep = "during" if (tp_str == "known_interval" and not offset) else "around"
+        return template.format(prep=prep, subject=subject)
 
     @classmethod
     def format_proposal(
@@ -184,13 +284,13 @@ class SpeechFormatter:
             title = sanitize_speech_text(str(changes.get("title") or op.before_state.get("title") or "the activity"))
             details: list[str] = []
 
-            if "scheduled_start" in changes and changes["scheduled_start"]:
+            if changes.get("scheduled_start"):
                 try:
                     dt = datetime.fromisoformat(changes["scheduled_start"])
                     details.append(f"to {format_speakable_date(dt, tz_name)} at {format_speakable_time(dt, tz_name)}")
                 except Exception:
                     pass
-            elif "scheduled_date" in changes and changes["scheduled_date"]:
+            elif changes.get("scheduled_date"):
                 try:
                     d = date.fromisoformat(changes["scheduled_date"])
                     details.append(f"to {format_speakable_date(d, tz_name)}")
@@ -202,16 +302,6 @@ class SpeechFormatter:
 
             detail_clause = f" {' '.join(details)}" if details else ""
             speech_text = f"Proposed updates to {title}{detail_clause} are ready for review. No changes have been saved yet."
-
-        env_review = getattr(proposal, "environmental_review", None)
-        if env_review is not None and speech_text:
-            status_val = getattr(env_review, "status", None)
-            status_str = status_val.value if hasattr(status_val, "value") else str(status_val)
-            if status_str != "not_needed":
-                if getattr(env_review, "requires_explicit_review", False):
-                    speech_text += " Air quality review is recommended before saving."
-                elif status_str in ("invalid_or_missing_data", "insufficient_context"):
-                    speech_text += " Air quality forecast is currently unavailable."
 
         elif isinstance(op, ReportProgressPreview):
             title = sanitize_speech_text(op.activity_title)
@@ -235,6 +325,26 @@ class SpeechFormatter:
         elif isinstance(op, CancelActivityPreview):
             title = sanitize_speech_text(op.activity_title)
             speech_text = f"Cancelling {title} is ready for your review. No changes have been saved yet."
+
+        env_review = getattr(proposal, "environmental_review", None)
+        if env_review is not None and speech_text:
+            status_val = getattr(env_review, "status", None)
+            status_str = status_val.value if hasattr(status_val, "value") else str(status_val)
+            if status_str != "not_needed" and getattr(env_review, "requires_explicit_review", False):
+                s_title = getattr(op, "title", None) or getattr(op, "activity_title", None)
+                s_start = getattr(op, "scheduled_start", None)
+                s_date = getattr(op, "scheduled_date", None)
+                summary = cls.format_environmental_speech_summary(
+                    env_review,
+                    activity_title=s_title,
+                    scheduled_start=s_start,
+                    scheduled_date=s_date,
+                    tz_name=tz_name,
+                )
+                if summary:
+                    speech_text = f"{summary} Keep the original plan?"
+                else:
+                    speech_text += " Air quality review is recommended before saving."
 
         ref_id = str(proposal.proposal_id) if hasattr(proposal, "proposal_id") else None
         return FormattedSpeech(
@@ -305,6 +415,41 @@ class SpeechFormatter:
         )
 
     @classmethod
+    def format_environmental_read(
+        cls,
+        env_read: AssistantEnvironmentalReadResponse,
+    ) -> FormattedSpeech:
+        """Concise, honest spoken summary for read-only environmental questions."""
+        if not env_read.aqi_available and not env_read.weather_available:
+            text = "I couldn't check the air quality forecast right now."
+        elif env_read.aqi_available and env_read.official_category:
+            cat = env_read.official_category.lower()
+            if cat == "hazardous":
+                text = "Forecast air quality is hazardous. Avoid going outside."
+            elif cat == "very_unhealthy":
+                text = "Forecast air quality could be very unhealthy. Consider moving activities indoors."
+            elif cat == "unhealthy":
+                text = "Forecast air quality could be unhealthy."
+            elif cat == "unhealthy_for_sensitive_groups":
+                text = "Forecast air quality may be unhealthy for sensitive groups."
+            elif cat == "moderate":
+                text = "Forecast air quality is moderate."
+            elif cat == "good":
+                text = "Forecast air quality is good."
+            else:
+                text = sanitize_speech_text(env_read.assistant_message)
+        else:
+            text = sanitize_speech_text(env_read.assistant_message)
+
+        return FormattedSpeech(
+            text=truncate_safely(text),
+            voice="af_heart",
+            speed=1.0,
+            response_kind="environmental_read",
+            reference_id=None,
+        )
+
+    @classmethod
     def format_no_action(
         cls,
         no_action: AssistantNoActionResponse,
@@ -347,6 +492,8 @@ class SpeechFormatter:
         outcome: ProposalApplyResponse,
         activity_title: str | None = None,
         operation: str | None = None,
+        env_review: object | None = None,
+        tz_name: str | None = None,
     ) -> FormattedSpeech:
         """
         Formats an authoritative committed apply outcome.
@@ -377,6 +524,15 @@ class SpeechFormatter:
                 text = f"Cancelled {title}."
             else:
                 text = f"Proposal applied and saved for {title}."
+
+            if env_review is not None and getattr(env_review, "requires_explicit_review", False):
+                summary = cls.format_environmental_speech_summary(
+                    env_review,
+                    activity_title=activity_title,
+                    tz_name=tz_name,
+                )
+                if summary:
+                    text = f"{text} {summary}"
 
         return FormattedSpeech(
             text=truncate_safely(text),

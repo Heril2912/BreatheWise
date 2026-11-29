@@ -14,7 +14,6 @@ import { ApiError } from '../../api/client'
 import {
   getChildProfiles,
   type ChildProfileSummary,
-  type MemberDirectoryEntry,
 } from '../../api/households'
 import {
   formatTimeInTimeZone,
@@ -39,7 +38,6 @@ export interface DailyAgendaViewProps {
   availableHouseholds?: SharedHouseholdContext[]
   onSelectHousehold?: (householdId: string) => void
   currentUser: SharedUserContext
-  members?: MemberDirectoryEntry[]
   onSignOut?: () => void
   initialPrefill?: ActivityFormPrefill | null
 }
@@ -88,7 +86,6 @@ export function DailyAgendaView({
   availableHouseholds = [],
   onSelectHousehold,
   currentUser,
-  members = [],
   onSignOut,
   initialPrefill = null,
 }: DailyAgendaViewProps) {
@@ -113,6 +110,7 @@ export function DailyAgendaView({
   const [showMoreMenu, setShowMoreMenu] = useState(false)
   const [batchMode, setBatchMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({})
+  const [snapshotNowMs, setSnapshotNowMs] = useState(() => Date.now())
 
   // Add / Edit modal
   const [isFormOpen, setIsFormOpen] = useState(() => Boolean(initialPrefill))
@@ -139,14 +137,8 @@ export function DailyAgendaView({
 
   const todayYmd = getTodayYmdInTimeZone(household.timezone)
 
-  const loadActivities = useCallback(async () => {
-    if (!household.id) return
-    listAbortRef.current?.abort()
-    const ctrl = new AbortController()
-    listAbortRef.current = ctrl
-    setLoading(true)
-    setError(null)
-    try {
+  const fetchAgendaData = useCallback(
+    async (signal: AbortSignal) => {
       const baseParams =
         mode === 'schedule' && filterMode === 'upcoming'
           ? { from_date: todayYmd, limit: 100, q: debouncedQuery || undefined }
@@ -155,10 +147,10 @@ export function DailyAgendaView({
             : { limit: 100, q: debouncedQuery || undefined }
 
       const [firstPage, kidsRes] = await Promise.all([
-        fetchActivitiesList(household.id, baseParams, ctrl.signal),
+        fetchActivitiesList(household.id, baseParams, signal),
         getChildProfiles(household.id).catch(() => ({ children: [] })),
       ])
-      if (ctrl.signal.aborted) return
+      if (signal.aborted) return null
 
       let allActivities = firstPage.activities
       if (
@@ -171,32 +163,85 @@ export function DailyAgendaView({
           const nextPage = await fetchActivitiesList(
             household.id,
             { ...baseParams, offset },
-            ctrl.signal
+            signal
           )
-          if (ctrl.signal.aborted) return
+          if (signal.aborted) return null
           if (nextPage.activities.length === 0) break
           allActivities = allActivities.concat(nextPage.activities)
           offset += nextPage.activities.length
         }
       }
+      return { allActivities, children: kidsRes.children }
+    },
+    [debouncedQuery, filterMode, household.id, mode, todayYmd]
+  )
 
-      setActivities(allActivities)
-      setChildrenProfiles(kidsRes.children)
-    } catch (err) {
-      if (ctrl.signal.aborted) return
-      setError(err instanceof Error ? err.message : 'Unable to load activities.')
-    } finally {
-      if (!ctrl.signal.aborted) setLoading(false)
-    }
-  }, [debouncedQuery, filterMode, household.id, mode, todayYmd])
+  const loadActivities = useCallback(
+    async (showSpinner = true) => {
+      if (!household.id) return
+      listAbortRef.current?.abort()
+      const ctrl = new AbortController()
+      listAbortRef.current = ctrl
+      if (showSpinner) {
+        setLoading(true)
+        setError(null)
+      }
+      try {
+        const res = await fetchAgendaData(ctrl.signal)
+        if (!res || ctrl.signal.aborted) return
+        setActivities(res.allActivities)
+        setChildrenProfiles(res.children)
+        setSnapshotNowMs(Date.now())
+        setSelectedIds({})
+        setBatchMode(false)
+        setOpenRowMenuId(null)
+      } catch (err) {
+        if (ctrl.signal.aborted) return
+        setError(err instanceof Error ? err.message : 'Unable to load activities.')
+      } finally {
+        if (!ctrl.signal.aborted) setLoading(false)
+      }
+    },
+    [fetchAgendaData, household.id]
+  )
 
   useEffect(() => {
-    setSelectedIds({})
-    setBatchMode(false)
-    setOpenRowMenuId(null)
-    void loadActivities()
-    return () => listAbortRef.current?.abort()
-  }, [loadActivities])
+    if (!household.id) return
+    listAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    listAbortRef.current = ctrl
+    void fetchAgendaData(ctrl.signal)
+      .then((res) => {
+        if (!res || ctrl.signal.aborted) return
+        setActivities(res.allActivities)
+        setChildrenProfiles(res.children)
+        setSnapshotNowMs(Date.now())
+        setSelectedIds({})
+        setBatchMode(false)
+        setOpenRowMenuId(null)
+        setError(null)
+      })
+      .catch((err) => {
+        if (ctrl.signal.aborted) return
+        setError(err instanceof Error ? err.message : 'Unable to load activities.')
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false)
+      })
+    return () => ctrl.abort()
+  }, [fetchAgendaData, household.id])
+
+  useEffect(() => {
+    if (!openRowMenuId && !showMoreMenu) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenRowMenuId(null)
+        setShowMoreMenu(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [openRowMenuId, showMoreMenu])
 
   const handleDateChange = (nextYmd: string) => {
     if (!isValidYmd(nextYmd)) return
@@ -211,6 +256,8 @@ export function DailyAgendaView({
   }
 
   const handleFilterModeChange = (nextMode: ScheduleFilterMode) => {
+    setLoading(true)
+    setError(null)
     setFilterMode(nextMode)
     if (mode === 'schedule' && typeof window !== 'undefined') {
       const url = new URL(window.location.href)
@@ -231,7 +278,7 @@ export function DailyAgendaView({
     const unscheduled: SavedActivity[] = []
     const completed: SavedActivity[] = []
     const upcomingByDate = new Map<string, { timed: SavedActivity[]; dateOnly: SavedActivity[] }>()
-    const nowMs = Date.now()
+    const nowMs = snapshotNowMs
 
     for (const act of activities) {
       if (act.status === 'cancelled') continue
@@ -324,7 +371,16 @@ export function DailyAgendaView({
       completedItems: completed,
       upcomingGroups: groups,
     }
-  }, [activities, filterMode, household.timezone, mode, selectedDateYmd, todayYmd, tomorrowYmd])
+  }, [
+    activities,
+    filterMode,
+    household.timezone,
+    mode,
+    selectedDateYmd,
+    snapshotNowMs,
+    todayYmd,
+    tomorrowYmd,
+  ])
 
   const openCreateModal = () => {
     setEditingActivity(null)
@@ -807,12 +863,8 @@ export function DailyAgendaView({
                 ? initialPrefill ?? { date: selectedDateYmd }
                 : undefined
             }
-            householdId={household.id}
-            currentUserId={currentUser.id}
             householdTimezone={household.timezone}
-            members={members}
             childrenProfiles={childrenProfiles}
-            isFixtureMode={false}
             isSaving={isSaving}
             error={formError}
             staleVersionConflict={staleVersionConflict}

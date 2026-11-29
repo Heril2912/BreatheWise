@@ -149,6 +149,39 @@ export function ManagedProfilesSection({
     }
   }, [householdId, isFixture])
 
+  const modalTriggerRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!createModalOpen && !detailModalOpen) return
+    modalTriggerRef.current = document.activeElement as HTMLElement | null
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (createModalOpen && !isCreating) {
+        setCreateModalOpen(false)
+      } else if (
+        detailModalOpen &&
+        !isEditing &&
+        !isProposing &&
+        !isArchiving &&
+        !isRelinquishing
+      ) {
+        setDetailModalOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      modalTriggerRef.current?.focus?.()
+    }
+  }, [
+    createModalOpen,
+    isCreating,
+    detailModalOpen,
+    isEditing,
+    isProposing,
+    isArchiving,
+    isRelinquishing,
+  ])
+
   const handleOpenDetail = async (childId: string) => {
     setEditError(null)
     setProposeError(null)

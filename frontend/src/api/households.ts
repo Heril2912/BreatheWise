@@ -455,3 +455,45 @@ export async function updatePrivacyPreferences(
     }
   )
 }
+
+export interface HouseholdLocationResponse {
+  household_id: string
+  has_location: boolean
+  approximate_latitude?: number | null
+  approximate_longitude?: number | null
+  label?: string | null
+  updated_at?: string | null
+  can_edit: boolean
+}
+
+export async function getHouseholdLocation(
+  householdId: string,
+  signal?: AbortSignal
+): Promise<HouseholdLocationResponse> {
+  return householdRequest<HouseholdLocationResponse>(`/households/${householdId}/location`, {
+    method: 'GET',
+    signal,
+  })
+}
+
+export async function updateHouseholdLocation(
+  householdId: string,
+  payload: { latitude: number; longitude: number; label?: string | null },
+  signal?: AbortSignal
+): Promise<HouseholdLocationResponse> {
+  return householdRequest<HouseholdLocationResponse>(`/households/${householdId}/location`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+    signal,
+  })
+}
+
+export async function clearHouseholdLocation(
+  householdId: string,
+  signal?: AbortSignal
+): Promise<HouseholdLocationResponse> {
+  return householdRequest<HouseholdLocationResponse>(`/households/${householdId}/location`, {
+    method: 'DELETE',
+    signal,
+  })
+}

@@ -22,6 +22,10 @@ export function LandingPage({
   const effectivePaused = prefersReducedMotion || motionPaused
 
   useEffect(() => {
+    document.title = 'BreatheWise — Daily planning & air quality awareness'
+  }, [])
+
+  useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
     const onChange = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches)
     mq.addEventListener('change', onChange)
@@ -30,7 +34,7 @@ export function LandingPage({
 
   return (
     <div className="bw-landing-page">
-      <a href="#landing-main" className="skip-link">
+      <a href="#landing-main" className="bw-skip-link">
         Skip to main content
       </a>
 
@@ -70,7 +74,7 @@ export function LandingPage({
                 A little planning. A better everyday.
               </h1>
               <p className="bw-hero-subtitle">
-                Keep your household&apos;s plans, journeys, and home-air tasks together.
+                Keep your household&apos;s daily plans and air-quality awareness together.
               </p>
 
               <div className="bw-hero-actions">
@@ -116,9 +120,9 @@ export function LandingPage({
               </div>
 
               <div className="bw-feature-card">
-                <h2 className="bw-feature-title">Journeys &amp; home air</h2>
+                <h2 className="bw-feature-title">Air-quality awareness</h2>
                 <p className="bw-feature-copy">
-                  Track cleaner travel habits and indoor air filter reminders alongside your daily routine.
+                  Get clear outdoor air-quality checks before you confirm plans, matched to your household area.
                 </p>
               </div>
             </div>

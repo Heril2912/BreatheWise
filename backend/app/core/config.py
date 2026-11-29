@@ -104,6 +104,9 @@ class Settings(BaseSettings):
     KOKORO_MAX_CONCURRENT_REQUESTS: int = 1
     KOKORO_MAX_QUEUE_WAIT_SECONDS: float = 5.0
 
+    # Environmental AQI diagnostic logging (opt-in for local dev coordinates)
+    AQI_DIAGNOSTIC_LOGS: bool = False
+
     @model_validator(mode="after")
     def check_production_safety(self) -> Settings:
         if self.APP_ENV == "production":

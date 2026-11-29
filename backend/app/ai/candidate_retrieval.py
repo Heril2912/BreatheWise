@@ -15,13 +15,12 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.ai.schemas import CandidateActivitySummary
-from app.modules.planner.models import Activity, ActivityStatus, SubjectType
+from app.modules.planner.models import Activity, ActivityStatus
 from app.modules.planner.schemas import ActivityStatusEnum, SubjectTypeEnum
 from app.modules.planner.service import ActivityService
 

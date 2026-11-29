@@ -16,7 +16,11 @@ from enum import Enum
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.ai.environmental_eligibility import EnvironmentalEligibilityResult
-from app.ai.environmental_resolver import ForecastFact, ResolvedTimeWindow, TimeResolutionStatus
+from app.ai.environmental_resolver import (
+    ForecastFact,
+    ResolvedTimeWindow,
+    TimeResolutionStatus,
+)
 from app.ai.forecast_adapter import ForecastCoverageStatus
 
 ENVIRONMENTAL_POLICY_VERSION = "2026-11-28.us-epa.v1"
@@ -107,6 +111,17 @@ class EnvironmentalEvaluationResult(BaseModel):
     recommendation: str
     evaluated_at: datetime
     valid_until: datetime | None = None
+    request_id: str | None = None
+    provider_name: str | None = None
+    data_kind: str | None = None
+    sample_valid_time: datetime | None = None
+    sample_offset_minutes: int | None = None
+    location_label: str | None = None
+    location_source: str | None = None
+    requested_lat: float | None = None
+    requested_lon: float | None = None
+    grid_lat: float | None = None
+    grid_lon: float | None = None
 
 
 def classify_us_aqi(value: float) -> tuple[UsAqiCategory, AdviceSeverity, bool]:

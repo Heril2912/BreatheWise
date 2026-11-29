@@ -222,3 +222,45 @@ export async function recoverUser(
     signal,
   })
 }
+
+export interface UserLocationResponse {
+  has_location: boolean
+  approximate_latitude?: number | null
+  approximate_longitude?: number | null
+  accuracy_meters?: number | null
+  source?: string | null
+  label?: string | null
+  acquired_at?: string | null
+  updated_at?: string | null
+  device_location_enabled: boolean
+}
+
+export async function getMyLocation(signal?: AbortSignal): Promise<UserLocationResponse> {
+  return authRequest<UserLocationResponse>('/me/location', { method: 'GET', signal })
+}
+
+export async function updateMyLocation(
+  payload: {
+    latitude?: number | null
+    longitude?: number | null
+    accuracy_meters?: number | null
+    source?: string | null
+    label?: string | null
+    acquired_at?: string | null
+    device_location_enabled?: boolean | null
+  },
+  signal?: AbortSignal
+): Promise<UserLocationResponse> {
+  return authRequest<UserLocationResponse>('/me/location', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+    signal,
+  })
+}
+
+export async function clearMyLocation(signal?: AbortSignal): Promise<UserLocationResponse> {
+  return authRequest<UserLocationResponse>('/me/location', {
+    method: 'DELETE',
+    signal,
+  })
+}

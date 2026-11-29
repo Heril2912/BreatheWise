@@ -225,6 +225,27 @@ export function AdminDashboardPage({
     inviteButtonRef.current?.focus()
   }
 
+  useEffect(() => {
+    if (!inviteModalOpen && !adminTargetUser) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (inviteModalOpen && !isGeneratingInvite) {
+        setInviteModalOpen(false)
+        setGeneratedToken(null)
+        setCopiedToken(false)
+        setClipboardError(null)
+        inviteButtonRef.current?.focus()
+      } else if (adminTargetUser && !isAdminSubmitting) {
+        setAdminTargetUser(null)
+        setAdminPassword('')
+        setAdminError(null)
+        lastActionMemberButtonRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [inviteModalOpen, isGeneratingInvite, adminTargetUser, isAdminSubmitting])
+
   const handleGenerateInvite = async () => {
     setIsGeneratingInvite(true)
     setInviteError(null)
@@ -469,7 +490,7 @@ export function AdminDashboardPage({
                   <>
                     <span className="checklist-optional" aria-hidden="true">○</span>
                     <span className="checklist-text-optional">
-                      <strong>Optional:</strong> Invite another adult to collaborate on daily plans and clean journeys.
+                      <strong>Optional:</strong> Invite another adult to collaborate on daily plans.
                     </span>
                   </>
                 )}

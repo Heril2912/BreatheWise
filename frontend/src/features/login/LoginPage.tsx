@@ -24,6 +24,10 @@ export function LoginPage({ onNavigate, onLoginSuccess, initialEmail = '' }: Log
   const passwordInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
+    document.title = 'Sign in · BreatheWise'
+  }, [])
+
+  useEffect(() => {
     if (initialEmail && passwordInputRef.current) {
       passwordInputRef.current.focus()
     }

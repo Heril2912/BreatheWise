@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -24,14 +24,6 @@ from pydantic import ValidationError
 from app.ai.adapter import LMStudioAdapter
 from app.ai.exceptions import (
     AIInterpretationError,
-    ProviderAuthenticationError,
-    ProviderDisabledError,
-    ProviderModelNotFoundError,
-    ProviderOutputParseError,
-    ProviderRateLimitError,
-    ProviderTimeoutError,
-    ProviderUnavailableError,
-    SchemaValidationError,
 )
 from app.ai.prompt import (
     INTERPRETATION_PROMPT_VERSION,
@@ -45,13 +37,11 @@ from app.ai.schemas import (
     RawClarifyDecision,
     RawInterpretationPayload,
     RawNoActionDecision,
-    RawProposeDecision,
     RawProposedCancelActivity,
     RawProposedCompleteActivity,
     RawProposedCorrectProgress,
     RawProposedCreateActivity,
-    RawProposedOperation,
-    RawProposedQueryActivities,
+    RawProposeDecision,
     RawProposedReopenActivity,
     RawProposedReportProgress,
     RawProposedUpdateActivity,
@@ -176,9 +166,12 @@ def _apply_authoritative_relative_date(
                             op.scheduled_end = op.scheduled_end + day_delta
                 if op.scheduled_date is not None and op.scheduled_date != auth_date:
                     op.scheduled_date = auth_date
-    elif isinstance(payload, RawQueryDecision):
-        if payload.query_operation.target_date is not None and payload.query_operation.target_date != auth_date:
-            payload.query_operation.target_date = auth_date
+    elif (
+        isinstance(payload, RawQueryDecision)
+        and payload.query_operation.target_date is not None
+        and payload.query_operation.target_date != auth_date
+    ):
+        payload.query_operation.target_date = auth_date
 
 
 class InterpretationService:
@@ -669,10 +662,14 @@ class InterpretationService:
                     else:
                         cleaned_ops.append(raw_op)
 
+                first_raw_op = data["operations"][0] if data.get("operations") and isinstance(data["operations"][0], dict) else {}
                 clean_data = {
                     "decision": "propose",
                     "assistant_message": data.get("assistant_message"),
                     "operations": cleaned_ops,
+                    "activity_setting": data.get("activity_setting") or first_raw_op.get("activity_setting"),
+                    "activity_category": data.get("activity_category") or first_raw_op.get("activity_category"),
+                    "activity_setting_evidence": data.get("activity_setting_evidence") or first_raw_op.get("activity_setting_evidence"),
                 }
                 return RawProposeDecision.model_validate(clean_data), None
 
@@ -729,7 +726,7 @@ class InterpretationService:
         except ValidationError as err:
             return None, str(err)
         except Exception as exc:
-            return None, f"Parsing exception: {str(exc)}"
+            return None, f"Parsing exception: {exc!s}"
 
 
     def _verify_domain_integrity(
@@ -742,19 +739,35 @@ class InterpretationService:
         Validates candidate references and evidence quote inclusion.
         Note: Structural validation and candidate membership checks are not proof of semantic correctness.
         """
-        norm_user_text = user_text.lower()
+        norm_user_text = " ".join(user_text.lower().split()).rstrip(".,!?;:")
+
+        def _quote_in_text(quote: str) -> bool:
+            q = " ".join(quote.lower().split()).rstrip(".,!?;:")
+            return bool(q) and q in norm_user_text
 
         if isinstance(payload, RawProposeDecision):
             for op in payload.operations:
-                if isinstance(op, (RawProposedUpdateActivity, RawProposedCancelActivity, RawProposedReportProgress, RawProposedCorrectProgress, RawProposedCompleteActivity, RawProposedReopenActivity)):
-                    if op.target_activity_id not in valid_candidate_ids:
-                        return (
-                            f"Model referenced candidate ID '{op.target_activity_id}' "
-                            f"which was not in supplied candidates."
-                        )
+                if (
+                    isinstance(
+                        op,
+                        (
+                            RawProposedUpdateActivity,
+                            RawProposedCancelActivity,
+                            RawProposedReportProgress,
+                            RawProposedCorrectProgress,
+                            RawProposedCompleteActivity,
+                            RawProposedReopenActivity,
+                        ),
+                    )
+                    and op.target_activity_id not in valid_candidate_ids
+                ):
+                    return (
+                        f"Model referenced candidate ID '{op.target_activity_id}' "
+                        f"which was not in supplied candidates."
+                    )
                 # Verify evidence quotes
                 for ev in op.evidence:
-                    if ev.quote.lower() not in norm_user_text:
+                    if not _quote_in_text(ev.quote):
                         return f"Evidence quote '{ev.quote}' not found in user input text."
 
         elif isinstance(payload, RawClarifyDecision):
@@ -764,7 +777,7 @@ class InterpretationService:
 
         elif isinstance(payload, RawQueryDecision):
             payload.query_operation.evidence = [
-                ev for ev in payload.query_operation.evidence if ev.quote.lower() in norm_user_text
+                ev for ev in payload.query_operation.evidence if _quote_in_text(ev.quote)
             ]
 
         return None

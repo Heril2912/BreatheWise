@@ -1,5 +1,5 @@
-from contextlib import asynccontextmanager
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,8 +12,8 @@ from app.ai.router import router as assistant_router
 from app.core.config import settings
 from app.core.database import engine
 from app.modules.households.router import router as household_router
-from app.modules.journeys.router import router as journeys_router
 from app.modules.identity.router import router as auth_router
+from app.modules.journeys.router import router as journeys_router
 from app.modules.planner.retention_worker import (
     start_retention_worker,
     stop_retention_worker,
@@ -21,6 +21,12 @@ from app.modules.planner.retention_worker import (
 from app.modules.planner.router import router as planner_router
 
 logger = logging.getLogger(__name__)
+_app_logger = logging.getLogger("app")
+if not _app_logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s:%(name)s: %(message)s"))
+    _app_logger.addHandler(_handler)
+    _app_logger.setLevel(logging.INFO)
 
 
 @asynccontextmanager

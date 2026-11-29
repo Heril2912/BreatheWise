@@ -87,7 +87,7 @@ Supported proposal operations in `ValidatedPreviewOperation`:
 
 ---
 
-## 5. Journeys & Home Air Backend Status
+## 5. Removed Standalone Pages & Preserved Backend Capabilities
 
-- **Journeys (`frontend/src/api/journeys.ts`):** Backend `backend/app/modules/journeys/router.py` currently implements `/api/v1/households/{id}/activities/{activity_id}/travel-consent` only. General weekly eco-journey CRUD endpoints (`/journeys`) are **not yet implemented** on the backend; live mode surfaces a clear unavailable state (`404`/`501`) rather than silently falling back to mock data.
-- **Home Air (`frontend/src/api/homeAir.ts`):** `backend/app/modules/home_air/` does not yet expose HTTP endpoints; live mode surfaces an honest unavailable state (`404`/`501`) and suppresses unbacked sidebar badges unless explicit DEV `?fixture=1` or mock env flags are active.
+- **Standalone Journey / Home Air UI removed:** `frontend/src/api/journeys.ts`, `frontend/src/api/homeAir.ts`, `/journeys`, and `/home-air` standalone pages and navigation items were removed (old URLs redirect safely to `/dashboard`).
+- **Preserved backend endpoints:** `backend/app/modules/journeys/router.py` (`/api/v1/households/{id}/activities/{activity_id}/travel-consent`) and `backend/app/modules/home_air/` remain preserved in the backend.

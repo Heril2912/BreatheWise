@@ -18,6 +18,8 @@ from app.modules.households.schemas import (
     GuardianInvitationListResponse,
     GuardianInvitationReviewResponse,
     HouseholdDetailResponse,
+    HouseholdLocationResponse,
+    HouseholdLocationUpdateRequest,
     HouseholdMembershipListResponse,
     HouseholdSummary,
     InvitationAcceptRequest,
@@ -671,4 +673,150 @@ def update_privacy_preferences(
         selected_adult_ids=selected_uuids,
         version=pref.version,
         updated_at=pref.updated_at,
+    )
+
+
+def _get_household_and_membership_for_location(
+    db: Session, user_id: uuid.UUID, household_id: uuid.UUID
+):
+    from sqlalchemy import select
+
+    from app.modules.households.models import Household, Membership
+
+    membership = db.execute(
+        select(Membership).where(
+            Membership.household_id == household_id,
+            Membership.user_id == user_id,
+            Membership.status == "active",
+        )
+    ).scalar_one_or_none()
+    if not membership:
+        raise HTTPException(status_code=403, detail="Active household membership required.")
+    household = db.get(Household, household_id)
+    if not household:
+        raise HTTPException(status_code=404, detail="Household not found.")
+    return household, membership
+
+
+@router.get(
+    "/households/{household_id}/location",
+    response_model=HouseholdLocationResponse,
+)
+def get_household_location(
+    household_id: uuid.UUID,
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    db: Session = Depends(get_db),
+) -> HouseholdLocationResponse:
+    user, _ = auth
+    response.headers["Cache-Control"] = "no-store, no-cache, private"
+    hh, mem = _get_household_and_membership_for_location(db, user.id, household_id)
+    return HouseholdLocationResponse(
+        household_id=hh.id,
+        has_location=hh.default_latitude is not None and hh.default_longitude is not None,
+        approximate_latitude=hh.default_latitude,
+        approximate_longitude=hh.default_longitude,
+        label=hh.default_location_label,
+        updated_at=hh.default_location_updated_at,
+        can_edit=(mem.role == "admin"),
+    )
+
+
+@router.put(
+    "/households/{household_id}/location",
+    response_model=HouseholdLocationResponse,
+)
+def update_household_location(
+    household_id: uuid.UUID,
+    req: HouseholdLocationUpdateRequest,
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> HouseholdLocationResponse:
+    import math
+    from datetime import UTC, datetime
+
+    user, _ = auth
+    response.headers["Cache-Control"] = "no-store, no-cache, private"
+    hh, mem = _get_household_and_membership_for_location(db, user.id, household_id)
+    if mem.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only household admins can update the shared household default location.",
+        )
+    if not (math.isfinite(req.latitude) and math.isfinite(req.longitude)):
+        raise HTTPException(status_code=422, detail="Coordinates must be finite numbers.")
+
+    new_lat = round(req.latitude, 2)
+    new_lon = round(req.longitude, 2)
+    if (
+        hh.default_latitude is not None
+        and hh.default_longitude is not None
+        and (round(hh.default_latitude, 2) != new_lat or round(hh.default_longitude, 2) != new_lon)
+    ):
+        from app.ai.forecast_cache import ForecastCacheService
+
+        ForecastCacheService.invalidate_location_cache(
+            db, latitude=hh.default_latitude, longitude=hh.default_longitude
+        )
+
+    hh.default_latitude = new_lat
+    hh.default_longitude = new_lon
+    hh.default_location_label = req.label or "Household default area"
+    hh.default_location_updated_at = datetime.now(UTC)
+    db.commit()
+    db.refresh(hh)
+    return HouseholdLocationResponse(
+        household_id=hh.id,
+        has_location=True,
+        approximate_latitude=hh.default_latitude,
+        approximate_longitude=hh.default_longitude,
+        label=hh.default_location_label,
+        updated_at=hh.default_location_updated_at,
+        can_edit=True,
+    )
+
+
+@router.delete(
+    "/households/{household_id}/location",
+    response_model=HouseholdLocationResponse,
+)
+def clear_household_location(
+    household_id: uuid.UUID,
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> HouseholdLocationResponse:
+    from datetime import UTC, datetime
+
+    user, _ = auth
+    response.headers["Cache-Control"] = "no-store, no-cache, private"
+    hh, mem = _get_household_and_membership_for_location(db, user.id, household_id)
+    if mem.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only household admins can clear the shared household default location.",
+        )
+    if hh.default_latitude is not None and hh.default_longitude is not None:
+        from app.ai.forecast_cache import ForecastCacheService
+
+        ForecastCacheService.invalidate_location_cache(
+            db, latitude=hh.default_latitude, longitude=hh.default_longitude
+        )
+    hh.default_latitude = None
+    hh.default_longitude = None
+    hh.default_location_label = None
+    hh.default_location_updated_at = datetime.now(UTC)
+    db.commit()
+    db.refresh(hh)
+    return HouseholdLocationResponse(
+        household_id=hh.id,
+        has_location=False,
+        approximate_latitude=None,
+        approximate_longitude=None,
+        label=None,
+        updated_at=hh.default_location_updated_at,
+        can_edit=True,
     )

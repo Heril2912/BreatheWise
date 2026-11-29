@@ -9,20 +9,13 @@ import {
   applyProposal,
   rejectProposal,
   type AssistantInterpretationResponse,
+  type AssistantProposeResponse,
+  type EnvironmentalEvaluationResult,
   type ValidatedPreviewOperation,
-  type AssistantClarifyResponse,
-  type AssistantQueryResponse,
 } from '../../api/assistant'
 import { ApiError } from '../../api/client'
 import { isAssistantMocked } from '../../shared/featureFlags'
-import {
-  formatTimeInTimeZone,
-  formatYmdDisplay,
-  getHhMmInTimeZone,
-  formatYmdInTimeZone,
-} from '../../shared/dateTime'
 import { PLANNER_DRAFT_STORAGE_KEY } from '../planner/PlannerPage'
-import type { ActivityFormPrefill } from '../planner/ActivityFormModal'
 import { SpeakingOrb, type SpeakingOrbState } from '../../components/SpeakingOrb'
 import {
   DualRailSidebar,
@@ -31,8 +24,15 @@ import {
 } from '../navigation/DualRailSidebar'
 import {
   useConversationCoordinator,
-  type CoordinatorState,
 } from '../planner/voice/useConversationCoordinator'
+import {
+  FIXTURE_PREVIEW,
+  STARTER_PROMPTS,
+  buildCreatePrefill,
+  getPreviewTitle,
+  getTruthfulStatusLabel,
+} from './assistantViewHelpers'
+import { AssistantInlineCards } from './AssistantInlineCards'
 import './AssistantPage.css'
 
 export interface AssistantPageProps {
@@ -46,259 +46,6 @@ export interface AssistantPageProps {
   isFixture?: boolean
 }
 
-const FIXTURE_PREVIEW: AssistantInterpretationResponse = {
-  result_kind: 'proposal_preview',
-  workflow_id: 'wf-demo-1',
-  workflow_revision: 1,
-  proposal_id: 'prop-demo-1',
-  household_id: 'hh-sharma-123',
-  actor_user_id: 'usr-1',
-  status: 'pending_review',
-  review_required: true,
-  expires_at: '2026-11-28T18:00:00Z',
-  assistant_message: 'I drafted Evening park walk for 5:30 PM today. Ready to save?',
-  operation: {
-    operation: 'create_activity',
-    title: 'Evening park walk',
-    description: 'Stroller route by the lake when air stays comfortable.',
-    location: 'Cubbon Park',
-    subject_type: 'adult',
-    schedule_type: 'exact_time',
-    scheduled_date: '2026-11-28',
-    scheduled_start: '2026-11-28T12:00:00Z',
-    duration_minutes: 45,
-    raw_time_expression: '5:30 PM',
-    evidence: [],
-  },
-}
-
-const STARTER_PROMPTS = [
-  'Schedule yoga tomorrow at 7 AM',
-  "What's on our schedule today?",
-  'Move evening walk to 6 PM',
-]
-
-function getPreviewTitle(op: ValidatedPreviewOperation): string {
-  switch (op.operation) {
-    case 'create_activity':
-      return op.title
-    case 'update_activity': {
-      const nextTitle = op.proposed_changes.title
-      if (typeof nextTitle === 'string' && nextTitle.trim()) return nextTitle
-      const prevTitle = op.before_state.title
-      if (typeof prevTitle === 'string' && prevTitle.trim()) return prevTitle
-      return 'Scheduled update'
-    }
-    case 'cancel_activity':
-    case 'complete_activity':
-    case 'reopen_activity':
-    case 'report_progress':
-    case 'correct_progress':
-      return op.activity_title
-  }
-}
-
-function getOperationBadgeLabel(op: ValidatedPreviewOperation): string {
-  switch (op.operation) {
-    case 'create_activity':
-      return 'New activity'
-    case 'update_activity':
-      return 'Update activity'
-    case 'cancel_activity':
-      return 'Cancel activity'
-    case 'complete_activity':
-      return 'Complete activity'
-    case 'reopen_activity':
-      return 'Reopen activity'
-    case 'report_progress':
-      return 'Log progress'
-    case 'correct_progress':
-      return 'Correct progress'
-  }
-}
-
-function getConfirmActionLabel(op: ValidatedPreviewOperation): string {
-  switch (op.operation) {
-    case 'create_activity':
-      return 'Confirm & Save'
-    case 'update_activity':
-      return 'Confirm change'
-    case 'cancel_activity':
-      return 'Confirm Cancel'
-    case 'complete_activity':
-      return 'Confirm Completion'
-    case 'reopen_activity':
-      return 'Confirm Reopen'
-    case 'report_progress':
-      return 'Log Progress'
-    case 'correct_progress':
-      return 'Save Correction'
-  }
-}
-
-interface CompactSummaryRow {
-  label: string
-  value: string
-}
-
-function formatReadableDay(ymd: string | null | undefined): string | null {
-  if (!ymd) return null
-  return formatYmdDisplay(ymd.slice(0, 10))
-}
-
-function extractSemanticSchedule(
-  source: Record<string, unknown>,
-  timeZone: string
-): { date: string | null; time: string | null } {
-  const startRaw = typeof source.scheduled_start === 'string' ? source.scheduled_start : null
-  const dateRaw = typeof source.scheduled_date === 'string' ? source.scheduled_date : null
-  if (startRaw) {
-    return {
-      date: formatReadableDay(formatYmdInTimeZone(startRaw, timeZone)),
-      time: formatTimeInTimeZone(startRaw, timeZone),
-    }
-  }
-  if (dateRaw) {
-    return {
-      date: formatReadableDay(dateRaw),
-      time: 'Time not set',
-    }
-  }
-  return { date: null, time: null }
-}
-
-function buildCompactUpdateSummary(
-  op: Extract<ValidatedPreviewOperation, { operation: 'update_activity' }>,
-  timeZone: string
-): CompactSummaryRow[] {
-  const rows: CompactSummaryRow[] = []
-  const before = op.before_state || {}
-  const proposed = op.proposed_changes || {}
-  const cleared = new Set(op.clear_fields || [])
-
-  if (typeof proposed.title === 'string' && proposed.title !== before.title) {
-    const prev = typeof before.title === 'string' && before.title ? before.title : 'Not set'
-    rows.push({ label: 'Title', value: `${prev} → ${proposed.title}` })
-  }
-
-  const beforeSched = extractSemanticSchedule(before, timeZone)
-  const mergedAfter: Record<string, unknown> = { ...before, ...proposed }
-  if (cleared.has('scheduled_start') || cleared.has('scheduled_end')) {
-    delete mergedAfter.scheduled_start
-    delete mergedAfter.scheduled_end
-  }
-  if (cleared.has('scheduled_date')) {
-    delete mergedAfter.scheduled_date
-    delete mergedAfter.scheduled_start
-    delete mergedAfter.scheduled_end
-  }
-  if (typeof proposed.scheduled_start === 'string') {
-    delete mergedAfter.scheduled_date
-  } else if (typeof proposed.scheduled_date === 'string') {
-    delete mergedAfter.scheduled_start
-    delete mergedAfter.scheduled_end
-  }
-  const afterSched = extractSemanticSchedule(mergedAfter, timeZone)
-
-  const dateChanged = beforeSched.date !== afterSched.date
-  const timeChanged = beforeSched.time !== afterSched.time
-
-  if (dateChanged) {
-    rows.push({
-      label: 'Date',
-      value: `${beforeSched.date || 'No date yet'} → ${afterSched.date || 'Removed'}`,
-    })
-  } else if (timeChanged && afterSched.date) {
-    rows.push({ label: 'Date', value: afterSched.date })
-  }
-
-  if (timeChanged) {
-    rows.push({
-      label: 'Time',
-      value: `${beforeSched.time || 'Time not set'} → ${afterSched.time || 'Removed'}`,
-    })
-  }
-
-  if (cleared.has('location') && before.location) {
-    rows.push({ label: 'Location', value: `${String(before.location)} → Removed` })
-  } else if (typeof proposed.location === 'string' && proposed.location !== before.location) {
-    const prev = typeof before.location === 'string' && before.location ? before.location : 'Not set'
-    rows.push({ label: 'Location', value: `${prev} → ${proposed.location}` })
-  }
-
-  if (typeof proposed.duration_minutes === 'number' && proposed.duration_minutes !== before.duration_minutes) {
-    const prev = typeof before.duration_minutes === 'number' ? `${before.duration_minutes} min` : 'Not set'
-    rows.push({ label: 'Duration', value: `${prev} → ${proposed.duration_minutes} min` })
-  }
-
-  if (typeof proposed.status === 'string' && proposed.status !== before.status) {
-    const prev = typeof before.status === 'string' ? before.status : 'planned'
-    rows.push({ label: 'Status', value: `${prev} → ${proposed.status}` })
-  }
-
-  return rows
-}
-
-function getTruthfulStatusLabel(
-  state: CoordinatorState,
-  speechState: string,
-  isSpeakerMuted: boolean,
-  hasMicError: boolean,
-  isFixtureMode: boolean
-): string {
-  if (isFixtureMode) return 'Fixture preview'
-  if (speechState === 'playing') return 'Speaking'
-  if (speechState === 'generating') return 'Preparing voice...'
-  if (hasMicError) return 'Microphone unavailable — type instead'
-  switch (state) {
-    case 'idle':
-      return 'Tap mic or type to start'
-    case 'starting':
-      return 'Connecting...'
-    case 'listening':
-      return isSpeakerMuted ? 'Listening (speaker muted)' : 'Listening'
-    case 'capturing':
-      return 'Hearing you...'
-    case 'transcribing':
-      return 'Transcribing...'
-    case 'processing':
-      return 'Thinking...'
-    case 'updating_preference':
-      return 'Updating setting...'
-    case 'paused':
-      return 'Mic paused'
-    case 'recovering':
-      return 'Needs retry or reconcile'
-    case 'error':
-      return 'Attention needed'
-    case 'ended':
-      return 'Conversation ended'
-  }
-}
-
-function buildCreatePrefill(
-  op: Extract<ValidatedPreviewOperation, { operation: 'create_activity' }>,
-  timeZone: string
-): ActivityFormPrefill {
-  const date =
-    op.scheduled_date ||
-    (op.scheduled_start ? formatYmdInTimeZone(op.scheduled_start, timeZone) : undefined)
-  const time = op.scheduled_start ? getHhMmInTimeZone(op.scheduled_start, timeZone) : undefined
-  const endTime = op.scheduled_end ? getHhMmInTimeZone(op.scheduled_end, timeZone) : undefined
-
-  return {
-    title: op.title,
-    description: op.description || undefined,
-    location: op.location || undefined,
-    date,
-    time,
-    endTime,
-    durationMinutes: op.duration_minutes ?? undefined,
-    subjectType: op.subject_type,
-    subjectChildId: op.subject_child_id || undefined,
-  }
-}
-
 export function AssistantPage({
   onNavigate,
   household = { id: 'hh-sharma-123', name: 'Sharma Residence', timezone: 'Asia/Kolkata' },
@@ -309,7 +56,10 @@ export function AssistantPage({
   onActivityApplied,
   isFixture = false,
 }: AssistantPageProps) {
-  const isFixtureMode = isFixture || isAssistantMocked()
+  const isEnvFixture =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('envFixture') === '1'
+  const isFixtureMode = isFixture || isEnvFixture || isAssistantMocked()
   const timeZone = household.timezone || 'UTC'
 
   const coordinator = useConversationCoordinator({
@@ -319,6 +69,10 @@ export function AssistantPage({
     onActivityApplied,
   })
   const { startConversation, acquireSuspension, releaseSuspension } = coordinator
+
+  useEffect(() => {
+    document.title = 'Assistant · BreatheWise'
+  }, [])
 
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [composerOpen, setComposerOpen] = useState(false)
@@ -362,15 +116,6 @@ export function AssistantPage({
   const isNearBottomRef = useRef(true)
   const [hasNewMessages, setHasNewMessages] = useState(false)
   const autoStartAttemptedRef = useRef<string | null>(null)
-
-  // Reset local review state cleanly when switching households
-  useEffect(() => {
-    setProposalOutcomes({})
-    setDismissedCardIds({})
-    setProposalError(null)
-    setTypedInput('')
-    setComposerOpen(false)
-  }, [household.id])
 
   // Make workspace inert while navigation drawer is open
   useEffect(() => {
@@ -422,6 +167,112 @@ export function AssistantPage({
   }, [composerOpen, isFixtureMode, acquireSuspension, releaseSuspension])
 
   const dialogueItems = useMemo(() => {
+    if (isEnvFixture) {
+      const nowIso = '2026-11-29T06:00:00Z'
+      const validIso = '2026-11-29T07:00:00Z'
+      const makeScenario = (
+        id: string,
+        title: string,
+        msg: string,
+        envReview: EnvironmentalEvaluationResult
+      ) => ({
+        id,
+        role: 'assistant' as const,
+        text: msg,
+        interpretationResult: {
+          result_kind: 'proposal_preview' as const,
+          workflow_id: `wf-${id}`,
+          workflow_revision: 1,
+          proposal_id: `prop-${id}`,
+          household_id: household.id,
+          actor_user_id: 'fixture-user',
+          status: 'pending_review' as const,
+          review_required: true as const,
+          operation: {
+            operation: 'create_activity' as const,
+            title,
+            subject_type: 'adult' as const,
+            schedule_type: 'exact_time' as const,
+            scheduled_date: null,
+            scheduled_start: '2026-11-29T08:00:00Z',
+            duration_minutes: 45,
+            location: 'Local Park',
+            evidence: [{ quote: title }],
+          },
+          expires_at: validIso,
+          assistant_message: msg,
+          environmental_review: envReview,
+        } satisfies AssistantProposeResponse,
+        resultKind: 'proposal_preview',
+        proposalId: `prop-${id}`,
+        workflowRevision: 1,
+      })
+
+      return [
+        makeScenario(
+          'env-high',
+          'Scenario A: High-Concern Outdoor Walk',
+          'Outdoor walk is ready for review. Air quality is unhealthy; explicit review is required before saving.',
+          {
+            status: 'evaluated',
+            policy_version: '2026-11-28.us-epa.v1',
+            aqi_convention: 'US_EPA',
+            official_category: 'unhealthy',
+            advice_severity: 'high',
+            requires_explicit_review: true,
+            aqi_value: 165,
+            time_precision: 'known_interval',
+            coverage: 'complete',
+            evidence_ids: ['epa-aqi-basics-2024', 'open-meteo-cams-2026'],
+            recommendation:
+              'Unhealthy air quality (US EPA AQI 165). Consider an indoor option or another time, or keep the original plan.',
+            evaluated_at: nowIso,
+            valid_until: validIso,
+          }
+        ),
+        makeScenario(
+          'env-low',
+          'Scenario B: Lower-Concern Outdoor Walk',
+          'Outdoor walk is ready for review. Forecast air quality is good.',
+          {
+            status: 'evaluated',
+            policy_version: '2026-11-28.us-epa.v1',
+            aqi_convention: 'US_EPA',
+            official_category: 'good',
+            advice_severity: 'none',
+            requires_explicit_review: false,
+            aqi_value: 38,
+            time_precision: 'known_interval',
+            coverage: 'complete',
+            evidence_ids: ['epa-aqi-basics-2024', 'open-meteo-cams-2026'],
+            recommendation: 'Good air quality (US EPA AQI 38) for the planned outdoor window.',
+            evaluated_at: nowIso,
+            valid_until: validIso,
+          }
+        ),
+        makeScenario(
+          'env-unavailable',
+          'Scenario C: Unavailable Forecast Walk',
+          'Outdoor walk is ready for manual review; air-quality forecast is currently unavailable.',
+          {
+            status: 'invalid_or_missing_data',
+            policy_version: '2026-11-28.us-epa.v1',
+            aqi_convention: 'US_EPA',
+            official_category: null,
+            advice_severity: 'none',
+            requires_explicit_review: false,
+            aqi_value: null,
+            time_precision: 'known_interval',
+            coverage: 'unavailable',
+            evidence_ids: [],
+            recommendation:
+              'Air-quality check unavailable. Manual review is preserved without an air-quality verdict.',
+            evaluated_at: nowIso,
+            valid_until: null,
+          }
+        ),
+      ]
+    }
     if (isFixtureMode) {
       return fixtureMessages.map((m, idx) => ({
         id: m.id,
@@ -445,7 +296,7 @@ export function AssistantPage({
       proposalId: m.proposalId,
       workflowRevision: m.workflowRevision,
     }))
-  }, [isFixtureMode, fixtureMessages, fixtureDraft, coordinator.messages])
+  }, [isEnvFixture, household.id, isFixtureMode, fixtureMessages, fixtureDraft, coordinator.messages])
 
   // Track historical proposal resolution/superseding across turns
   const historicalProposalState = useMemo(() => {
@@ -547,24 +398,6 @@ export function AssistantPage({
     coordinator.captureState === 'error',
     isFixtureMode
   )
-
-  const getPlannerTargetRoute = (op?: ValidatedPreviewOperation | null): string => {
-    if (!op) return '/planner'
-    let targetYmd: string | null = null
-    if (op.operation === 'create_activity') {
-      targetYmd =
-        op.scheduled_date ||
-        (op.scheduled_start ? formatYmdInTimeZone(op.scheduled_start, timeZone) : null)
-    } else if (op.operation === 'update_activity') {
-      const nextDate = op.proposed_changes.scheduled_date ?? op.before_state.scheduled_date
-      const nextStart = op.proposed_changes.scheduled_start ?? op.before_state.scheduled_start
-      if (typeof nextDate === 'string' && nextDate) targetYmd = nextDate
-      else if (typeof nextStart === 'string' && nextStart) {
-        targetYmd = formatYmdInTimeZone(nextStart, timeZone)
-      }
-    }
-    return targetYmd ? `/planner?date=${encodeURIComponent(targetYmd)}` : '/planner'
-  }
 
   const handleMicToggle = async () => {
     if (isFixtureMode) return
@@ -759,7 +592,7 @@ export function AssistantPage({
   return (
     <div className="bw-assistant-voice-page">
       <div className="bw-assistant-workspace-wrap" ref={workspaceRef}>
-        <a href="#bw-assistant-stage" className="skip-link">
+        <a href="#bw-assistant-stage" className="bw-skip-link">
           Skip to assistant controls
         </a>
 
@@ -923,428 +756,27 @@ export function AssistantPage({
                         {item.text}
                       </p>
 
-                      {showInline && interp && interp.result_kind === 'proposal_preview' && (() => {
-                        const op = interp.operation
-                        const outcome = proposalOutcomes[interp.proposal_id]
-                        const hist = historicalProposalState[interp.proposal_id]
-                        const alreadyApplied = isFixtureMode
-                          ? fixtureSaved
-                          : outcome?.status === 'applied' || hist?.status === 'applied'
-                        const alreadyRejected =
-                          outcome?.status === 'rejected' || hist?.status === 'rejected'
-                        const alreadySuperseded = hist?.status === 'superseded'
-
-                        return (
-                          <div className="bw-voice-proposal-card bw-voice-proposal-card--inline">
-                            <div className="bw-voice-proposal-meta">
-                              <span className="bw-voice-proposal-badge">
-                                {alreadyApplied
-                                  ? 'Saved'
-                                  : alreadyRejected
-                                    ? 'Discarded'
-                                    : alreadySuperseded
-                                      ? 'Superseded'
-                                      : getOperationBadgeLabel(op)}
-                              </span>
-                            </div>
-
-                            <h2 className="bw-voice-proposal-title">{getPreviewTitle(op)}</h2>
-
-                            {op.operation === 'create_activity' && (
-                              <div className="bw-voice-proposal-grid">
-                                <div className="bw-voice-proposal-col">
-                                  <span className="bw-voice-label">Date</span>
-                                  <span className="bw-voice-val">
-                                    {op.scheduled_date
-                                      ? formatYmdDisplay(op.scheduled_date)
-                                      : op.scheduled_start
-                                        ? formatYmdDisplay(
-                                            formatYmdInTimeZone(op.scheduled_start, timeZone)
-                                          )
-                                        : 'No date yet'}
-                                  </span>
-                                </div>
-                                <div className="bw-voice-proposal-col">
-                                  <span className="bw-voice-label">Time</span>
-                                  <span className="bw-voice-val">
-                                    {op.scheduled_start
-                                      ? formatTimeInTimeZone(op.scheduled_start, timeZone)
-                                      : op.scheduled_date
-                                        ? 'Time not set'
-                                        : 'No date yet'}
-                                  </span>
-                                </div>
-                                {op.duration_minutes ? (
-                                  <div className="bw-voice-proposal-col">
-                                    <span className="bw-voice-label">Duration</span>
-                                    <span className="bw-voice-val">
-                                      {op.duration_minutes} min
-                                    </span>
-                                  </div>
-                                ) : null}
-                                {op.location ? (
-                                  <div className="bw-voice-proposal-col">
-                                    <span className="bw-voice-label">Location</span>
-                                    <span className="bw-voice-val">{op.location}</span>
-                                  </div>
-                                ) : null}
-                              </div>
-                            )}
-
-                            {op.operation === 'update_activity' && (() => {
-                              const summaryRows = buildCompactUpdateSummary(op, timeZone)
-                              if (summaryRows.length === 0) return null
-                              return (
-                                <div className="bw-voice-diff-list">
-                                  {summaryRows.map((row) => (
-                                    <div key={row.label} className="bw-voice-diff-row">
-                                      <span className="bw-voice-label">{row.label}</span>
-                                      <span className="bw-voice-val">{row.value}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )
-                            })()}
-
-                            {op.operation === 'cancel_activity' && (
-                              <div className="bw-voice-proposal-grid">
-                                <div className="bw-voice-proposal-col">
-                                  <span className="bw-voice-label">Action</span>
-                                  <span className="bw-voice-val">
-                                    {op.previous_status} → cancelled
-                                  </span>
-                                </div>
-                                {op.reason ? (
-                                  <div className="bw-voice-proposal-col">
-                                    <span className="bw-voice-label">Reason</span>
-                                    <span className="bw-voice-val">{op.reason}</span>
-                                  </div>
-                                ) : null}
-                              </div>
-                            )}
-
-                            {op.operation === 'complete_activity' && (
-                              <div className="bw-voice-proposal-grid">
-                                <div className="bw-voice-proposal-col">
-                                  <span className="bw-voice-label">Action</span>
-                                  <span className="bw-voice-val">
-                                    {op.previous_status} → completed
-                                  </span>
-                                </div>
-                                <div className="bw-voice-proposal-col">
-                                  <span className="bw-voice-label">Completed at</span>
-                                  <span className="bw-voice-val">
-                                    {formatTimeInTimeZone(op.completion_time, timeZone)}
-                                  </span>
-                                </div>
-                              </div>
-                            )}
-
-                            {op.operation === 'reopen_activity' && (
-                              <div className="bw-voice-proposal-grid">
-                                <div className="bw-voice-proposal-col">
-                                  <span className="bw-voice-label">Action</span>
-                                  <span className="bw-voice-val">
-                                    {op.previous_status} → {op.target_status}
-                                  </span>
-                                </div>
-                              </div>
-                            )}
-
-                            {op.operation === 'report_progress' && (
-                              <div className="bw-voice-proposal-grid">
-                                <div className="bw-voice-proposal-col">
-                                  <span className="bw-voice-label">Progress</span>
-                                  <span className="bw-voice-val">
-                                    +{op.amount} {op.unit} ({op.progress_kind})
-                                  </span>
-                                </div>
-                                <div className="bw-voice-proposal-col">
-                                  <span className="bw-voice-label">New totals</span>
-                                  <span className="bw-voice-val">
-                                    {op.new_total_duration} min · {op.new_total_count}x
-                                  </span>
-                                </div>
-                              </div>
-                            )}
-
-                            {op.operation === 'correct_progress' && (
-                              <div className="bw-voice-proposal-grid">
-                                <div className="bw-voice-proposal-col">
-                                  <span className="bw-voice-label">Correction</span>
-                                  <span className="bw-voice-val">
-                                    {op.original_amount} → {op.corrected_amount} {op.unit}
-                                  </span>
-                                </div>
-                                {op.correction_reason ? (
-                                  <div className="bw-voice-proposal-col">
-                                    <span className="bw-voice-label">Reason</span>
-                                    <span className="bw-voice-val">
-                                      {op.correction_reason}
-                                    </span>
-                                  </div>
-                                ) : null}
-                              </div>
-                            )}
-
-                            {interp.environmental_review &&
-                              interp.environmental_review.status !== 'not_needed' && (
-                                <div
-                                  className={`bw-env-review bw-env-review--${interp.environmental_review.advice_severity}`}
-                                  role="region"
-                                  aria-label="Environmental air quality review"
-                                >
-                                  <div className="bw-env-review-header">
-                                    <span className="bw-env-review-badge">
-                                      {interp.environmental_review.requires_explicit_review
-                                        ? 'Review recommended'
-                                        : 'Air quality check'}
-                                    </span>
-                                    <span className="bw-env-review-severity">
-                                      Advice: {interp.environmental_review.advice_severity.replace(/_/g, ' ')}
-                                    </span>
-                                  </div>
-                                  <p className="bw-env-review-rec">
-                                    {interp.environmental_review.recommendation}
-                                  </p>
-                                  <div className="bw-env-review-metrics">
-                                    {interp.environmental_review.aqi_value != null && (
-                                      <span>
-                                        AQI: {Math.round(interp.environmental_review.aqi_value)} (
-                                        {interp.environmental_review.aqi_convention})
-                                      </span>
-                                    )}
-                                    {interp.environmental_review.official_category && (
-                                      <span>
-                                        Official category:{' '}
-                                        {interp.environmental_review.official_category.replace(/_/g, ' ')}
-                                      </span>
-                                    )}
-                                    {interp.environmental_review.coverage && (
-                                      <span>
-                                        Coverage: {interp.environmental_review.coverage.replace(/_/g, ' ')}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <details className="bw-env-review-details">
-                                    <summary>Source &amp; freshness</summary>
-                                    <div className="bw-env-review-details-body">
-                                      <span>
-                                        Retrieved:{' '}
-                                        {new Date(interp.environmental_review.evaluated_at).toLocaleString()}
-                                      </span>
-                                      {interp.environmental_review.valid_until && (
-                                        <span>
-                                          Valid until:{' '}
-                                          {new Date(interp.environmental_review.valid_until).toLocaleString()}
-                                        </span>
-                                      )}
-                                      {interp.environmental_review.evidence_ids.length > 0 && (
-                                        <span>
-                                          Sources: {interp.environmental_review.evidence_ids.join(', ')}
-                                        </span>
-                                      )}
-                                    </div>
-                                  </details>
-                                </div>
-                              )}
-
-                            {alreadyApplied ? (
-                              <div className="bw-voice-confirmed-box">
-                                <span>
-                                  {op.operation === 'update_activity'
-                                    ? 'Updated'
-                                    : outcome?.message || 'Saved to your household schedule.'}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="bw-voice-planner-link"
-                                  onClick={() => onNavigate(getPlannerTargetRoute(op))}
-                                >
-                                  View schedule
-                                </button>
-                              </div>
-                            ) : alreadyRejected || alreadySuperseded ? (
-                              <div className="bw-voice-proposal-actions">
-                                <span className="bw-voice-label">
-                                  {outcome?.message || hist?.message}
-                                </span>
-                              </div>
-                            ) : (
-                              <div className="bw-voice-proposal-actions">
-                                <button
-                                  type="button"
-                                  className="bw-voice-apply-btn"
-                                  disabled={proposalActionBusy}
-                                  onClick={() =>
-                                    void handleConfirmProposal(
-                                      interp.proposal_id,
-                                      interp.workflow_revision,
-                                      op
-                                    )
-                                  }
-                                >
-                                  {proposalActionBusy
-                                    ? 'Saving...'
-                                    : interp.environmental_review?.requires_explicit_review
-                                      ? 'Keep original plan'
-                                      : getConfirmActionLabel(op)}
-                                </button>
-
-                                {interp.environmental_review &&
-                                  interp.environmental_review.status !== 'not_needed' && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        className="bw-voice-secondary-btn"
-                                        disabled={proposalActionBusy}
-                                        onClick={() => {
-                                          setTypedInput('Review an indoor option for this activity')
-                                        }}
-                                      >
-                                        Review indoor option
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className="bw-voice-secondary-btn"
-                                        disabled={proposalActionBusy}
-                                        onClick={() => {
-                                          setTypedInput('Review another time for this activity')
-                                        }}
-                                      >
-                                        Review another time
-                                      </button>
-                                    </>
-                                  )}
-
-                                {op.operation === 'create_activity' && (
-                                  <button
-                                    type="button"
-                                    className="bw-voice-secondary-btn"
-                                    disabled={proposalActionBusy}
-                                    onClick={() => handleEditInPlanner(op)}
-                                  >
-                                    Edit in planner
-                                  </button>
-                                )}
-
-                                <button
-                                  type="button"
-                                  className="bw-voice-discard-btn"
-                                  disabled={proposalActionBusy}
-                                  onClick={() =>
-                                    void handleDiscardProposal(
-                                      interp.proposal_id,
-                                      interp.workflow_revision,
-                                      item.id
-                                    )
-                                  }
-                                >
-                                  Discard
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )
-                      })()}
-
-                      {showInline && interp && interp.result_kind === 'environmental_read' && (
-                        <div
-                          className="bw-env-review"
-                          role="region"
-                          aria-label="Read-only environmental guidance"
-                        >
-                          <div className="bw-env-review-header">
-                            <span className="bw-env-review-badge">
-                              Environmental info ({interp.question_kind.replace(/_/g, ' ')})
-                            </span>
-                            {interp.aqi_convention && (
-                              <span className="bw-env-review-severity">
-                                {interp.aqi_convention}
-                              </span>
-                            )}
-                          </div>
-                          {interp.weather_summary && (
-                            <p className="bw-env-review-rec">{interp.weather_summary}</p>
-                          )}
-                          {interp.aqi_summary && (
-                            <p className="bw-env-review-rec">{interp.aqi_summary}</p>
-                          )}
-                          {interp.home_guidance.length > 0 && (
-                            <ul className="bw-env-review-details-body">
-                              {interp.home_guidance.map((tip, idx) => (
-                                <li key={idx}>{tip}</li>
-                              ))}
-                            </ul>
-                          )}
-                          {interp.limitations.length > 0 && (
-                            <p className="bw-env-review-severity">
-                              {interp.limitations.join(' ')}
-                            </p>
-                          )}
-                        </div>
+                      {showInline && interp && (
+                        <AssistantInlineCards
+                          itemId={item.id}
+                          interpretation={interp}
+                          timeZone={timeZone}
+                          isFixtureMode={isFixtureMode}
+                          isEnvFixture={isEnvFixture}
+                          fixtureSaved={fixtureSaved}
+                          proposalActionBusy={proposalActionBusy}
+                          proposalOutcomes={proposalOutcomes}
+                          historicalProposalState={historicalProposalState}
+                          onConfirmProposal={handleConfirmProposal}
+                          onDiscardProposal={handleDiscardProposal}
+                          onPrefillFollowUp={setTypedInput}
+                          onEditInPlanner={handleEditInPlanner}
+                          onSubmitClarificationChoice={(title) =>
+                            coordinator.submitTypedTurn(title)
+                          }
+                          onNavigate={onNavigate}
+                        />
                       )}
-
-                      {showInline && interp && interp.result_kind === 'query_result' && (() => {
-                        const qr = interp as AssistantQueryResponse
-                        if (qr.matching_activities.length === 0) return null
-                        return (
-                          <div className="bw-voice-proposal-card bw-voice-proposal-card--inline">
-                            <div className="bw-voice-proposal-meta">
-                              <span className="bw-voice-proposal-badge">
-                                Schedule ({qr.total_matches})
-                              </span>
-                            </div>
-                            <div className="bw-voice-diff-list">
-                              {qr.matching_activities.slice(0, 6).map((m) => (
-                                <div key={m.id} className="bw-voice-diff-row">
-                                  <span className="bw-voice-val">{m.title}</span>
-                                  <span className="bw-voice-label">
-                                    {m.scheduled_start
-                                      ? `${formatYmdDisplay(formatYmdInTimeZone(m.scheduled_start, timeZone))} · ${formatTimeInTimeZone(m.scheduled_start, timeZone)}`
-                                      : m.scheduled_date
-                                        ? `${formatYmdDisplay(m.scheduled_date)} · Time not set`
-                                        : 'No date yet'}
-                                    {m.status !== 'planned' ? ` · ${m.status}` : ''}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                            <div className="bw-voice-proposal-actions">
-                              <button
-                                type="button"
-                                className="bw-voice-secondary-btn"
-                                onClick={() => onNavigate('/planner')}
-                              >
-                                Open Schedule
-                              </button>
-                            </div>
-                          </div>
-                        )
-                      })()}
-
-                      {showInline && interp && interp.result_kind === 'clarify' && (() => {
-                        const clar = interp as AssistantClarifyResponse
-                        if (clar.candidate_activities.length === 0) return null
-                        return (
-                          <div className="bw-voice-proposal-card bw-voice-proposal-card--inline">
-                            <div className="bw-voice-proposal-actions">
-                              {clar.candidate_activities.slice(0, 4).map((cand) => (
-                                <button
-                                  key={cand.id}
-                                  type="button"
-                                  className="bw-voice-secondary-btn"
-                                  onClick={() =>
-                                    void coordinator.submitTypedTurn(cand.title)
-                                  }
-                                >
-                                  {cand.title}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )
-                      })()}
                     </div>
                   )
                 })

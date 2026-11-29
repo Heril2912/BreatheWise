@@ -26,18 +26,6 @@ function resolveMockFlag(envValue: string | undefined, fallbackEnv: string | und
   return false
 }
 
-export function isPlannerMocked(): boolean {
-  return resolveMockFlag(import.meta.env.VITE_MOCK_PLANNER, import.meta.env.VITE_USE_MOCKS)
-}
-
 export function isAssistantMocked(): boolean {
   return resolveMockFlag(import.meta.env.VITE_MOCK_ASSISTANT, import.meta.env.VITE_USE_MOCKS)
-}
-
-export function isJourneysMocked(): boolean {
-  return resolveMockFlag(import.meta.env.VITE_MOCK_JOURNEYS, import.meta.env.VITE_USE_MOCKS)
-}
-
-export function isHomeAirMocked(): boolean {
-  return resolveMockFlag(import.meta.env.VITE_MOCK_HOME_AIR, import.meta.env.VITE_USE_MOCKS)
 }

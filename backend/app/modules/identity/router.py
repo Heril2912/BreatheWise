@@ -20,6 +20,8 @@ from app.modules.identity.schemas import (
     RegisterResponse,
     SessionResponse,
     SuccessResponse,
+    UserLocationResponse,
+    UserLocationUpdateRequest,
     UserResponse,
 )
 from app.modules.identity.service import IdentityService
@@ -274,3 +276,112 @@ def recover(
         success=True,
         message="Password reset successfully. Please log in with your new password.",
     )
+
+
+def _serialize_user_location(user: User) -> UserLocationResponse:
+    has_loc = user.device_latitude is not None and user.device_longitude is not None
+    return UserLocationResponse(
+        has_location=has_loc,
+        approximate_latitude=user.device_latitude,
+        approximate_longitude=user.device_longitude,
+        accuracy_meters=user.device_accuracy_meters,
+        source=user.device_location_source,
+        label=user.device_location_label,
+        acquired_at=user.device_location_acquired_at,
+        updated_at=user.device_location_updated_at,
+        device_location_enabled=bool(user.device_location_enabled),
+    )
+
+
+@router.get("/me/location", response_model=UserLocationResponse)
+def get_my_location(
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+) -> UserLocationResponse:
+    user, _ = auth
+    response.headers["Cache-Control"] = "no-store, no-cache, private"
+    return _serialize_user_location(user)
+
+
+@router.put("/me/location", response_model=UserLocationResponse)
+def update_my_location(
+    req: UserLocationUpdateRequest,
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> UserLocationResponse:
+    import math
+    from datetime import UTC, datetime
+
+    user, _ = auth
+    response.headers["Cache-Control"] = "no-store, no-cache, private"
+    now = datetime.now(UTC)
+    old_lat, old_lon = user.device_latitude, user.device_longitude
+
+    if req.device_location_enabled is not None:
+        user.device_location_enabled = req.device_location_enabled
+        if not req.device_location_enabled:
+            user.device_latitude = None
+            user.device_longitude = None
+            user.device_accuracy_meters = None
+            user.device_location_source = None
+            user.device_location_label = None
+            user.device_location_acquired_at = None
+            user.device_location_updated_at = now
+            if old_lat is not None and old_lon is not None:
+                from app.ai.forecast_cache import ForecastCacheService
+
+                ForecastCacheService.invalidate_location_cache(db, latitude=old_lat, longitude=old_lon)
+
+    if req.latitude is not None and req.longitude is not None:
+        if not (math.isfinite(req.latitude) and math.isfinite(req.longitude)):
+            raise HTTPException(status_code=422, detail="Coordinates must be finite numbers.")
+        new_lat = round(req.latitude, 2)
+        new_lon = round(req.longitude, 2)
+        if old_lat is not None and old_lon is not None and (round(old_lat, 2) != new_lat or round(old_lon, 2) != new_lon):
+            from app.ai.forecast_cache import ForecastCacheService
+
+            ForecastCacheService.invalidate_location_cache(db, latitude=old_lat, longitude=old_lon)
+        user.device_latitude = new_lat
+        user.device_longitude = new_lon
+        user.device_accuracy_meters = req.accuracy_meters
+        user.device_location_source = req.source or "browser_geolocation"
+        user.device_location_label = req.label or "Approximate area"
+        user.device_location_acquired_at = req.acquired_at or now
+        user.device_location_updated_at = now
+        if req.device_location_enabled is None:
+            user.device_location_enabled = True
+
+    db.commit()
+    db.refresh(user)
+    return _serialize_user_location(user)
+
+
+@router.delete("/me/location", response_model=UserLocationResponse)
+def clear_my_location(
+    response: Response,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    _: None = Depends(verify_csrf),
+    db: Session = Depends(get_db),
+) -> UserLocationResponse:
+    from datetime import UTC, datetime
+
+    user, _ = auth
+    response.headers["Cache-Control"] = "no-store, no-cache, private"
+    if user.device_latitude is not None and user.device_longitude is not None:
+        from app.ai.forecast_cache import ForecastCacheService
+
+        ForecastCacheService.invalidate_location_cache(
+            db, latitude=user.device_latitude, longitude=user.device_longitude
+        )
+    user.device_latitude = None
+    user.device_longitude = None
+    user.device_accuracy_meters = None
+    user.device_location_source = None
+    user.device_location_label = None
+    user.device_location_acquired_at = None
+    user.device_location_updated_at = datetime.now(UTC)
+    db.commit()
+    db.refresh(user)
+    return _serialize_user_location(user)

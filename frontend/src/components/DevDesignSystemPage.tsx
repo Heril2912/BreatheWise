@@ -214,26 +214,7 @@ export function DevDesignSystemPage({ onNavigate }: { onNavigate?: (route: strin
                   width: 'fit-content',
                 }}
               >
-                <span>🚲 Sustainable Journeys</span>
-              </div>
-
-              <div
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  padding: '5px 12px',
-                  backgroundColor: 'rgba(255, 201, 40, 0.12)',
-                  color: 'var(--bw-color-primary, #FFC928)',
-                  border: '1px solid rgba(255, 201, 40, 0.3)',
-                  borderRadius: 'var(--bw-radius-pill)',
-                  fontSize: '0.75rem',
-                  fontWeight: 500,
-                  fontFamily: 'var(--bw-font-mono)',
-                  width: 'fit-content',
-                }}
-              >
-                <span>🏡 Home Air Action Plan</span>
+                <span>Voice &amp; Air Assistant</span>
               </div>
             </div>
           </Card>

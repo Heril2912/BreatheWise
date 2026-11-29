@@ -191,7 +191,6 @@ export function useSpeechPlayer({
         activeAbortCtrl.current = null
       }
       cancelBrowserSpeech()
-      setState((prev) => (prev === 'playing' || prev === 'generating' ? 'stopped' : prev))
     }
   }, [isRecording, cancelBrowserSpeech])
 
@@ -393,6 +392,7 @@ export function useSpeechPlayer({
         }
       } catch (err: unknown) {
         if (abortCtrl.signal.aborted) {
+          setState((prev) => (prev === 'generating' ? 'stopped' : prev))
           return
         }
 
@@ -478,8 +478,11 @@ export function useSpeechPlayer({
     await play(bufferRef.current.speech, bufferRef.current.responseId)
   }, [play])
 
+  const effectiveState: SpeechPlaybackState =
+    isRecording && (state === 'playing' || state === 'generating') ? 'stopped' : state
+
   return {
-    state,
+    state: effectiveState,
     isMuted,
     activeSpeechId,
     error,

@@ -1,13 +1,14 @@
-import { useState, useEffect, useRef, type MouseEvent as ReactMouseEvent } from 'react'
+import { useState, useEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { logoutUser } from '../../api/auth'
 import { getInitials } from '../../shared/formatters'
 import {
-  subscribeHomeAirCounts,
-  refreshHomeAirCounts,
-  clearHomeAirCounts,
-  type HomeAirCounts,
-} from './homeAirCounts'
+  PRIMARY_DESTINATIONS,
+  type PrimaryDestinationId,
+  type WorkspaceNavId,
+} from '../../shared/navigation'
 import './DualRailSidebar.css'
+
+export type { WorkspaceNavId } from '../../shared/navigation'
 
 export interface SidebarHouseholdContext {
   id: string
@@ -20,17 +21,6 @@ export interface SidebarUserContext {
   displayName: string
   role: 'administrator' | 'member'
 }
-
-export type WorkspaceNavId =
-  | 'overview'
-  | 'assistant'
-  | 'planner'
-  | 'journeys'
-  | 'home-air'
-  | 'household'
-  | 'members'
-  | 'profiles'
-  | 'privacy'
 
 export interface DualRailSidebarProps {
   household?: SidebarHouseholdContext
@@ -76,10 +66,6 @@ export function DualRailSidebar({
 }: DualRailSidebarProps) {
   const [householdMenuOpen, setHouseholdMenuOpen] = useState(false)
   const [utilityMenuOpen, setUtilityMenuOpen] = useState(false)
-  const [homeAirExpanded, setHomeAirExpanded] = useState<boolean>(
-    activeNav === 'home-air'
-  )
-  const [homeAirCounts, setHomeAirCounts] = useState<HomeAirCounts | null>(null)
   const [currentHash, setCurrentHash] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.hash : ''
   )
@@ -89,14 +75,6 @@ export function DualRailSidebar({
   const drawerPanelRef = useRef<HTMLDivElement>(null)
   const sidebarAsideRef = useRef<HTMLElement>(null)
 
-  // Keep Home Air disclosure synced when entering Home Air directly
-  useEffect(() => {
-    if (activeNav === 'home-air') {
-      setHomeAirExpanded(true)
-    }
-  }, [activeNav])
-
-  // Track URL hash so Home Air sub-links reflect exact active section
   useEffect(() => {
     const syncHash = () => setCurrentHash(window.location.hash)
     window.addEventListener('hashchange', syncHash)
@@ -106,33 +84,6 @@ export function DualRailSidebar({
       window.removeEventListener('popstate', syncHash)
     }
   }, [])
-
-  // Subscribe to real Home Air counts (strictly scoped to active household)
-  useEffect(() => {
-    if (household.id && household.id !== 'default') {
-      void refreshHomeAirCounts(household.id)
-    } else {
-      clearHomeAirCounts()
-    }
-    const unsubscribe = subscribeHomeAirCounts((next) => {
-      if (!next || next.householdId === household.id) {
-        setHomeAirCounts(next)
-      } else {
-        setHomeAirCounts(null)
-      }
-    })
-    return unsubscribe
-  }, [household.id])
-
-  useEffect(() => {
-    const handleFocus = () => {
-      if (household.id && household.id !== 'default') {
-        void refreshHomeAirCounts(household.id)
-      }
-    }
-    window.addEventListener('focus', handleFocus)
-    return () => window.removeEventListener('focus', handleFocus)
-  }, [household.id])
 
   // Close menus on outside click
   useEffect(() => {
@@ -265,7 +216,6 @@ export function DualRailSidebar({
   const handleSignOut = async () => {
     setUtilityMenuOpen(false)
     onClose?.()
-    clearHomeAirCounts()
     try {
       await logoutUser()
     } catch {
@@ -284,99 +234,40 @@ export function DualRailSidebar({
 
   const showLabels = isDrawerOnly || isExpanded
 
-  const primaryNav = [
-    {
-      id: 'overview' as const,
-      label: 'Home',
-      route: '/',
-      icon: (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-          <polyline points="9 22 9 12 15 12 15 22" />
-        </svg>
-      ),
-    },
-    {
-      id: 'assistant' as const,
-      label: 'Assistant',
-      route: '/assistant',
-      icon: (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="6" />
-          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-        </svg>
-      ),
-    },
-    {
-      id: 'planner' as const,
-      label: 'Schedule',
-      route: '/planner',
-      icon: (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="3" y="4" width="18" height="18" rx="2" />
-          <line x1="16" y1="2" x2="16" y2="6" />
-          <line x1="8" y1="2" x2="8" y2="6" />
-          <line x1="3" y1="10" x2="21" y2="10" />
-        </svg>
-      ),
-    },
-    {
-      id: 'household' as const,
-      label: 'Household',
-      route: '/household',
-      icon: (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-          <circle cx="9" cy="7" r="4" />
-          <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
-        </svg>
-      ),
-    },
-    {
-      id: 'journeys' as const,
-      label: 'Journeys',
-      route: '/journeys',
-      icon: (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <circle cx="5.5" cy="17.5" r="3.5" />
-          <circle cx="18.5" cy="17.5" r="3.5" />
-          <path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5L9 12l3-3 2.5 3h3" />
-        </svg>
-      ),
-    },
-    {
-      id: 'home-air' as const,
-      label: 'Home Air',
-      route: '/home-air',
-      icon: (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
-        </svg>
-      ),
-      subItems: [
-        {
-          id: 'actions-heading',
-          label: 'Action plan',
-          route: '/home-air',
-          sectionId: 'actions-heading',
-          count:
-            homeAirCounts && homeAirCounts.todoActions > 0
-              ? homeAirCounts.todoActions
-              : undefined,
-        },
-        {
-          id: 'filters-heading',
-          label: 'Filters',
-          route: '/home-air',
-          sectionId: 'filters-heading',
-          count:
-            homeAirCounts && homeAirCounts.dueFilters > 0
-              ? homeAirCounts.dueFilters
-              : undefined,
-        },
-      ],
-    },
-  ]
+  const iconByDestination: Record<PrimaryDestinationId, ReactNode> = {
+    overview: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+        <polyline points="9 22 9 12 15 12 15 22" />
+      </svg>
+    ),
+    assistant: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="6" />
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+      </svg>
+    ),
+    planner: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="18" rx="2" />
+        <line x1="16" y1="2" x2="16" y2="6" />
+        <line x1="8" y1="2" x2="8" y2="6" />
+        <line x1="3" y1="10" x2="21" y2="10" />
+      </svg>
+    ),
+    household: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <circle cx="9" cy="7" r="4" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+      </svg>
+    ),
+  }
+
+  const primaryNav = PRIMARY_DESTINATIONS.map((dest) => ({
+    ...dest,
+    icon: iconByDestination[dest.id],
+  }))
 
   const secondaryNav = [
     {
@@ -510,87 +401,7 @@ export function DualRailSidebar({
               currentHash !== '#member-directory-heading' &&
               currentHash !== '#managed-profiles-heading'
             const isActive =
-              item.id === 'overview'
-                ? isOverviewActive
-                : activeNav === item.id &&
-                  (!item.subItems ||
-                    (currentHash !== '#actions-heading' &&
-                      currentHash !== '#filters-heading'))
-
-            if (item.subItems) {
-              return (
-                <li key={item.id} className="bw-nav-item-group">
-                  <div className={`bw-nav-split-row ${activeNav === 'home-air' ? 'has-active' : ''}`}>
-                    <a
-                      href={item.route}
-                      className={`bw-nav-link ${isActive ? 'is-active' : ''} ${
-                        showLabels ? '' : 'is-icon-only'
-                      }`}
-                      aria-current={isActive ? 'page' : undefined}
-                      title={showLabels ? undefined : item.label}
-                      aria-label={showLabels ? undefined : item.label}
-                      onClick={(e) => handleLinkNav(e, item.route)}
-                    >
-                      <span className="bw-nav-icon">{item.icon}</span>
-                      {showLabels && <span className="bw-nav-label">{item.label}</span>}
-                    </a>
-
-                    {showLabels && (
-                      <button
-                        type="button"
-                        className="bw-nav-disclosure-btn"
-                        aria-expanded={homeAirExpanded}
-                        aria-controls="bw-home-air-subnav"
-                        aria-label={
-                          homeAirExpanded
-                            ? 'Collapse Home Air sections'
-                            : 'Expand Home Air sections'
-                        }
-                        onClick={() => setHomeAirExpanded((prev) => !prev)}
-                      >
-                        <svg
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          className={homeAirExpanded ? 'is-open' : ''}
-                          aria-hidden="true"
-                        >
-                          <polyline points="6 9 12 15 18 9" />
-                        </svg>
-                      </button>
-                    )}
-                  </div>
-
-                  {showLabels && homeAirExpanded && (
-                    <ul id="bw-home-air-subnav" className="bw-nav-sublist">
-                      {item.subItems.map((sub) => {
-                        const subActive =
-                          activeNav === 'home-air' &&
-                          currentHash === `#${sub.sectionId}`
-                        return (
-                          <li key={sub.id}>
-                            <a
-                              href={`${sub.route}#${sub.sectionId}`}
-                              className={`bw-nav-sublink ${subActive ? 'is-active' : ''}`}
-                              aria-current={subActive ? 'page' : undefined}
-                              onClick={(e) =>
-                                handleLinkNav(e, sub.route, sub.sectionId)
-                              }
-                            >
-                              <span className="bw-nav-sublabel">{sub.label}</span>
-                              {sub.count !== undefined && (
-                                <span className="bw-nav-badge">{sub.count}</span>
-                              )}
-                            </a>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  )}
-                </li>
-              )
-            }
+              item.id === 'overview' ? isOverviewActive : activeNav === item.id
 
             return (
               <li key={item.id}>

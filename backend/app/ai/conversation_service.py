@@ -16,11 +16,10 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import datetime, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.ai.models import (
@@ -43,9 +42,8 @@ from app.ai.schemas import (
     ConversationTurnOut,
     FocusSourceType,
 )
-from app.ai.workflow_service import WorkflowService, ensure_utc
+from app.ai.workflow_service import ensure_utc
 from app.core.config import settings
-from app.modules.identity.models import User
 from app.modules.planner.models import Activity
 from app.modules.planner.schemas import ActivityStatusEnum, SubjectTypeEnum
 from app.modules.planner.service import ActivityService

@@ -20,11 +20,31 @@ import uuid
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.candidate_retrieval import CandidateRetrievalService
+from app.ai.environmental_evaluator import (
+    AdviceSeverity,
+    EnvironmentalEvaluationResult,
+    EvaluationStatus,
+)
+from app.ai.environmental_pipeline import (
+    answer_environmental_question,
+    classify_environmental_question,
+    evaluate_proposal_environment,
+    evaluate_update_proposal_environment,
+)
+from app.ai.environmental_resolver import GeoPoint
 from app.ai.exceptions import (
     AudioConversionTimeoutError,
     AudioCorruptError,
@@ -41,6 +61,7 @@ from app.ai.exceptions import (
     TTSProviderUnavailableError,
     UnsupportedAudioFormatError,
 )
+from app.ai.kokoro_adapter import KokoroAdapter
 from app.ai.models import (
     AssistantClarification,
     AssistantProposal,
@@ -48,19 +69,11 @@ from app.ai.models import (
     AssistantWorkflow,
     utc_now,
 )
-from app.ai.environmental_evaluator import EnvironmentalEvaluationResult, EvaluationStatus
-from app.ai.environmental_pipeline import (
-    AcceptanceDecision,
-    answer_environmental_question,
-    classify_environmental_question,
-    evaluate_proposal_environment,
-    evaluate_update_proposal_environment,
-    revalidate_environmental_basis_for_acceptance,
-)
 from app.ai.proposal_validator import ProposalValidationService
 from app.ai.schemas import (
     ApplyProposalPayload,
     AssistantClarifyResponse,
+    AssistantEnvironmentalReadResponse,
     AssistantErrorResponse,
     AssistantInterpretationResponse,
     AssistantNoActionResponse,
@@ -87,11 +100,14 @@ from app.ai.schemas import (
     ProposalApplyResponse,
     ProposalPreviewResult,
     ProposalRejectResponse,
+    RawProposeDecision,
     RejectProposalPayload,
     SpeechSynthesisRequestPayload,
     SupportedOperationEnum,
     TranscriptResult,
     UpdateActivityPreview,
+    ValidatedPreviewOperation,
+    extract_activity_context,
 )
 from app.ai.service import InterpretationService
 from app.ai.voice_service import VoiceTranscriptionService
@@ -101,6 +117,7 @@ from app.core.database import get_db
 from app.modules.identity.models import Session as DbSession
 from app.modules.identity.models import User
 from app.modules.identity.router import get_current_user_and_session, verify_csrf
+from app.modules.planner.models import Activity
 from app.modules.planner.schemas import ActivityStatusEnum, SubjectTypeEnum
 from app.modules.planner.service import ActivityService
 
@@ -139,6 +156,8 @@ def attach_speech_to_interpretation_response(
             resp.speech = SpeechFormatter.format_clarification(resp)
         elif isinstance(resp, AssistantQueryResponse):
             resp.speech = SpeechFormatter.format_query(resp, tz_name=tz_name)
+        elif isinstance(resp, AssistantEnvironmentalReadResponse):
+            resp.speech = SpeechFormatter.format_environmental_read(resp)
         elif isinstance(resp, AssistantNoActionResponse):
             resp.speech = SpeechFormatter.format_no_action(resp)
         elif isinstance(resp, AssistantErrorResponse):
@@ -146,6 +165,31 @@ def attach_speech_to_interpretation_response(
     except Exception as e:
         logger.warning(f"Could not attach speech to interpretation response: {e}")
     return resp
+
+
+def _resolve_authorized_location_fallbacks(
+    db: Session, actor: User, household_id: uuid.UUID
+) -> tuple[GeoPoint | None, str | None, GeoPoint | None, str | None]:
+    from app.modules.households.models import Household
+
+    user_pt: GeoPoint | None = None
+    user_label: str | None = None
+    if (
+        getattr(actor, "device_location_enabled", True)
+        and actor.device_latitude is not None
+        and actor.device_longitude is not None
+    ):
+        user_pt = GeoPoint(latitude=actor.device_latitude, longitude=actor.device_longitude)
+        user_label = actor.device_location_label or "Approximate device area (fallback)"
+
+    hh = db.get(Household, household_id)
+    hh_pt: GeoPoint | None = None
+    hh_label: str | None = None
+    if hh is not None and hh.default_latitude is not None and hh.default_longitude is not None:
+        hh_pt = GeoPoint(latitude=hh.default_latitude, longitude=hh.default_longitude)
+        hh_label = hh.default_location_label or "Household default area"
+
+    return user_pt, user_label, hh_pt, hh_label
 
 
 @router.post(
@@ -185,11 +229,16 @@ async def interpret_user_request(
     # Phase 5C: Explicit read-only environmental question route (never mutates activities)
     env_q_kind = classify_environmental_question(payload.text)
     if env_q_kind is not None:
+        u_pt, u_lbl, h_pt, h_lbl = _resolve_authorized_location_fallbacks(db, actor, household_id)
         return await answer_environmental_question(
             db,
             text=payload.text,
             question_kind=env_q_kind,
             household_timezone=tz_name,
+            user_device_coordinates=u_pt,
+            user_device_label=u_lbl,
+            household_coordinates=h_pt,
+            household_label=h_lbl,
             household_id=str(household_id),
             evaluated_at=request_timestamp,
         )
@@ -298,28 +347,67 @@ async def interpret_user_request(
         op_kind = getattr(persisted_response.operation, "operation", None)
         if op_kind in ("create_activity", "update_activity"):
             try:
-                activity_ctx = getattr(interp_envelope.outcome, "activity_context", None)
-                if op_kind == "create_activity":
-                    env_eval = await evaluate_proposal_environment(
-                        db,
-                        outcome=persisted_response,
-                        activity_context=activity_ctx,
-                        household_timezone=tz_name,
-                        household_id=str(household_id),
-                    )
-                else:
-                    env_eval = await evaluate_update_proposal_environment(
-                        db,
-                        op=persisted_response.operation,
-                        activity_context=activity_ctx,
-                        household_timezone=tz_name,
-                        household_id=str(household_id),
-                    )
+                activity_ctx = (
+                    extract_activity_context(interp_envelope.outcome)
+                    if isinstance(interp_envelope.outcome, RawProposeDecision)
+                    else None
+                )
+                with db.begin_nested():
+                    u_pt, u_lbl, h_pt, h_lbl = _resolve_authorized_location_fallbacks(db, actor, household_id)
+                    if op_kind == "create_activity":
+                        env_eval = await evaluate_proposal_environment(
+                            db,
+                            outcome=persisted_response,
+                            activity_context=activity_ctx,
+                            household_timezone=tz_name,
+                            user_device_coordinates=u_pt,
+                            user_device_label=u_lbl,
+                            household_coordinates=h_pt,
+                            household_label=h_lbl,
+                            household_id=str(household_id),
+                        )
+                    else:
+                        env_eval = await evaluate_update_proposal_environment(
+                            db,
+                            op=persisted_response.operation,
+                            activity_context=activity_ctx,
+                            household_timezone=tz_name,
+                            user_device_coordinates=u_pt,
+                            user_device_label=u_lbl,
+                            household_coordinates=h_pt,
+                            household_label=h_lbl,
+                            household_id=str(household_id),
+                        )
                 if env_eval.status != EvaluationStatus.NOT_NEEDED:
                     persisted_response.environmental_review = env_eval
-            except Exception:
-                # Non-fatal: proposal remains reviewable even if forecast provider is unreachable
-                pass
+                    if env_eval.requires_explicit_review and env_eval.official_category is not None:
+                        from app.ai.speech_formatter import SpeechFormatter
+
+                        s_title = getattr(persisted_response.operation, "title", None) or getattr(
+                            persisted_response.operation, "activity_title", None
+                        )
+                        summary = SpeechFormatter.format_environmental_speech_summary(
+                            env_eval,
+                            activity_title=s_title,
+                            scheduled_start=getattr(persisted_response.operation, "scheduled_start", None),
+                            scheduled_date=getattr(persisted_response.operation, "scheduled_date", None),
+                            tz_name=tz_name,
+                        )
+                        if summary:
+                            persisted_response.assistant_message = f"{summary} Keep the original plan?"
+            except Exception as env_exc:
+                # Non-fatal: savepoint rolled back cleanly; surface truthful unavailable verdict
+                logger.warning("Environmental evaluation skipped (non-fatal): %s", env_exc)
+                persisted_response.environmental_review = EnvironmentalEvaluationResult(
+                    status=EvaluationStatus.INVALID_OR_MISSING_DATA,
+                    advice_severity=AdviceSeverity.NONE,
+                    requires_explicit_review=False,
+                    recommendation=(
+                        "Air-quality check unavailable due to an internal configuration or data error. "
+                        "Manual review is preserved without an air-quality verdict."
+                    ),
+                    evaluated_at=request_timestamp,
+                )
         final_response = persisted_response
 
     elif isinstance(preview_response, AssistantClarifyResponse):
@@ -351,8 +439,7 @@ async def interpret_user_request(
             timezone=tz_name,
             now=request_timestamp,
         )
-        # Record user turn
-        user_turn = ConversationService.record_turn(
+        ConversationService.record_turn(
             db=db,
             conversation=conv,
             role="user",
@@ -513,8 +600,8 @@ def get_assistant_workflow(
                                 subject_type=SubjectTypeEnum(act.subject_type),
                             )
                         )
-                except Exception:
-                    pass
+                except (ValueError, TypeError) as exc:
+                    logger.debug("Skipping invalid candidate activity id %r: %s", cid_str, exc)
 
         return attach_speech_to_interpretation_response(
             AssistantClarifyResponse(
@@ -775,7 +862,6 @@ async def reply_to_clarification(
     )
 
     # 8. Persist updated proposal or next clarification turn
-    persisted_workflow_id = None
     if isinstance(preview_response, (AssistantProposeResponse, ProposalPreviewResult)):
         persisted_response = WorkflowService.persist_proposal(
             db=db,
@@ -789,33 +875,71 @@ async def reply_to_clarification(
             expected_revision=wf.revision,
             assistant_message=preview_response.assistant_message,
         )
-        persisted_workflow_id = persisted_response.workflow_id
         # Phase 4/5A/5B: Run pre-application environmental evaluation for create or relevant update proposals
         op_kind = getattr(persisted_response.operation, "operation", None)
         if op_kind in ("create_activity", "update_activity"):
             try:
-                activity_ctx = getattr(interp_envelope.outcome, "activity_context", None)
-                if op_kind == "create_activity":
-                    env_eval = await evaluate_proposal_environment(
-                        db,
-                        outcome=persisted_response,
-                        activity_context=activity_ctx,
-                        household_timezone=tz_name,
-                        household_id=str(household_id),
-                    )
-                else:
-                    env_eval = await evaluate_update_proposal_environment(
-                        db,
-                        op=persisted_response.operation,
-                        activity_context=activity_ctx,
-                        household_timezone=tz_name,
-                        household_id=str(household_id),
-                    )
+                activity_ctx = (
+                    extract_activity_context(interp_envelope.outcome)
+                    if isinstance(interp_envelope.outcome, RawProposeDecision)
+                    else None
+                )
+                with db.begin_nested():
+                    u_pt, u_lbl, h_pt, h_lbl = _resolve_authorized_location_fallbacks(db, actor, household_id)
+                    if op_kind == "create_activity":
+                        env_eval = await evaluate_proposal_environment(
+                            db,
+                            outcome=persisted_response,
+                            activity_context=activity_ctx,
+                            household_timezone=tz_name,
+                            user_device_coordinates=u_pt,
+                            user_device_label=u_lbl,
+                            household_coordinates=h_pt,
+                            household_label=h_lbl,
+                            household_id=str(household_id),
+                        )
+                    else:
+                        env_eval = await evaluate_update_proposal_environment(
+                            db,
+                            op=persisted_response.operation,
+                            activity_context=activity_ctx,
+                            household_timezone=tz_name,
+                            user_device_coordinates=u_pt,
+                            user_device_label=u_lbl,
+                            household_coordinates=h_pt,
+                            household_label=h_lbl,
+                            household_id=str(household_id),
+                        )
                 if env_eval.status != EvaluationStatus.NOT_NEEDED:
                     persisted_response.environmental_review = env_eval
-            except Exception:
-                # Non-fatal: proposal remains reviewable even if forecast provider is unreachable
-                pass
+                    if env_eval.requires_explicit_review and env_eval.official_category is not None:
+                        from app.ai.speech_formatter import SpeechFormatter
+
+                        s_title = getattr(persisted_response.operation, "title", None) or getattr(
+                            persisted_response.operation, "activity_title", None
+                        )
+                        summary = SpeechFormatter.format_environmental_speech_summary(
+                            env_eval,
+                            activity_title=s_title,
+                            scheduled_start=getattr(persisted_response.operation, "scheduled_start", None),
+                            scheduled_date=getattr(persisted_response.operation, "scheduled_date", None),
+                            tz_name=tz_name,
+                        )
+                        if summary:
+                            persisted_response.assistant_message = f"{summary} Keep the original plan?"
+            except Exception as env_exc:
+                # Non-fatal: savepoint rolled back cleanly; surface truthful unavailable verdict
+                logger.warning("Environmental evaluation skipped (non-fatal): %s", env_exc)
+                persisted_response.environmental_review = EnvironmentalEvaluationResult(
+                    status=EvaluationStatus.INVALID_OR_MISSING_DATA,
+                    advice_severity=AdviceSeverity.NONE,
+                    requires_explicit_review=False,
+                    recommendation=(
+                        "Air-quality check unavailable due to an internal configuration or data error. "
+                        "Manual review is preserved without an air-quality verdict."
+                    ),
+                    evaluated_at=request_timestamp,
+                )
         final_response = persisted_response
 
     elif isinstance(preview_response, AssistantClarifyResponse):
@@ -832,7 +956,6 @@ async def reply_to_clarification(
             expected_revision=wf.revision,
             assistant_message=preview_response.assistant_message,
         )
-        persisted_workflow_id = persisted_clarify.workflow_id
         final_response = persisted_clarify
     else:
         final_response = preview_response
@@ -1250,174 +1373,6 @@ def set_explicit_conversation_focus(
         actor_id=actor.id,
         conversation_id=conv.id,
     )
-
-
-# ---------------------------------------------------------------------------
-# Conversation Session & Saving Policy Endpoints (Phase 6A.1)
-# ---------------------------------------------------------------------------
-
-
-@router.post(
-    "/conversations/sessions",
-    response_model=ConversationSessionOut,
-    status_code=status.HTTP_200_OK,
-)
-def start_or_resume_conversation_session(
-    household_id: uuid.UUID,
-    payload: ConversationSessionStartPayload,
-    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
-    _: None = Depends(verify_csrf),
-    db: Session = Depends(get_db),
-) -> ConversationSessionOut:
-    """
-    Starts a new conversation session or deliberately resumes the active
-    session for the authenticated actor and household.
-    """
-    actor, _ = auth
-    ActivityService.verify_active_membership(db, household_id, actor.id)
-
-    from app.ai.conversation_service import ConversationService
-
-    result = ConversationService.start_or_resume_session(
-        db=db,
-        household_id=household_id,
-        actor_id=actor.id,
-        timezone=payload.timezone,
-        resume_existing=payload.resume_existing,
-        ask_before_saving=payload.ask_before_saving,
-    )
-    db.commit()
-    return result
-
-
-@router.get(
-    "/conversations/sessions/{conversation_id}",
-    response_model=ConversationSessionOut,
-    status_code=status.HTTP_200_OK,
-)
-def get_conversation_session(
-    household_id: uuid.UUID,
-    conversation_id: uuid.UUID,
-    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
-    db: Session = Depends(get_db),
-) -> ConversationSessionOut:
-    """
-    Reads the current lifecycle and confirmation preference for a scoped
-    conversation session.
-    """
-    actor, _ = auth
-    ActivityService.verify_active_membership(db, household_id, actor.id)
-
-    from app.ai.conversation_service import ConversationService
-
-    result = ConversationService.get_session(
-        db=db,
-        household_id=household_id,
-        actor_id=actor.id,
-        conversation_id=conversation_id,
-    )
-    db.commit()
-    return result
-
-
-@router.patch(
-    "/conversations/sessions/{conversation_id}/policy",
-    response_model=ConversationSessionOut,
-    status_code=status.HTTP_200_OK,
-)
-def update_conversation_session_policy(
-    household_id: uuid.UUID,
-    conversation_id: uuid.UUID,
-    payload: ConversationSessionPolicyUpdatePayload,
-    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
-    _: None = Depends(verify_csrf),
-    db: Session = Depends(get_db),
-) -> ConversationSessionOut:
-    """
-    Updates ask_before_saving on an active, non-expired conversation session.
-    Changing this preference does not apply or discard any pending proposal.
-    """
-    actor, _ = auth
-    ActivityService.verify_active_membership(db, household_id, actor.id)
-
-    from app.ai.conversation_service import ConversationService
-
-    result = ConversationService.update_session_policy(
-        db=db,
-        household_id=household_id,
-        actor_id=actor.id,
-        conversation_id=conversation_id,
-        ask_before_saving=payload.ask_before_saving,
-        expected_revision=payload.expected_revision,
-    )
-    db.commit()
-    return result
-
-
-@router.post(
-    "/conversations/sessions/{conversation_id}/end",
-    response_model=ConversationSessionOut,
-    status_code=status.HTTP_200_OK,
-)
-def end_conversation_session(
-    household_id: uuid.UUID,
-    conversation_id: uuid.UUID,
-    payload: ConversationSessionEndPayload | None = None,
-    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
-    _: None = Depends(verify_csrf),
-    db: Session = Depends(get_db),
-) -> ConversationSessionOut:
-    """
-    Idempotently ends a conversation session without deleting saved activities
-    or claiming to roll back committed changes.
-    """
-    actor, _ = auth
-    ActivityService.verify_active_membership(db, household_id, actor.id)
-
-    from app.ai.conversation_service import ConversationService
-
-    result = ConversationService.end_session(
-        db=db,
-        household_id=household_id,
-        actor_id=actor.id,
-        conversation_id=conversation_id,
-        expected_revision=payload.expected_revision if payload else None,
-    )
-    db.commit()
-    return result
-
-
-@router.post(
-    "/conversations/sessions/{conversation_id}/turns",
-    response_model=ConversationTurnResponse,
-    status_code=status.HTTP_200_OK,
-)
-async def submit_finalized_conversation_turn(
-    household_id: uuid.UUID,
-    conversation_id: uuid.UUID,
-    payload: ConversationTurnRequestPayload,
-    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
-    _: None = Depends(verify_csrf),
-    db: Session = Depends(get_db),
-    service: InterpretationService = Depends(get_interpretation_service),
-) -> ConversationTurnResponse:
-    """
-    Executes a single finalized conversational turn within an authorized
-    conversation session (Phase 6A.2).
-    """
-    actor, _ = auth
-    from app.ai.turn_orchestrator import execute_finalized_turn
-
-    result = await execute_finalized_turn(
-        db=db,
-        household_id=household_id,
-        conversation_id=conversation_id,
-        actor=actor,
-        payload=payload,
-        interpretation_service=service,
-    )
-    db.commit()
-    return result
 
 
 # ---------------------------------------------------------------------------

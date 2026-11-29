@@ -1,4 +1,4 @@
-import { useState, useRef, type FormEvent } from 'react'
+import { useState, useEffect, useRef, type FormEvent } from 'react'
 import {
   changePassword,
   regenerateRecoveryCodes,
@@ -41,6 +41,22 @@ export function AccountSecurityModal({
   const [isLoggingOutAll, setIsLoggingOutAll] = useState(false)
 
   const modalRef = useRef<HTMLDivElement>(null)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    if (!isOpen) return
+    previousFocusRef.current = document.activeElement as HTMLElement | null
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isChangingPw && !isRegenerating && !isLoggingOutAll) {
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      previousFocusRef.current?.focus?.()
+    }
+  }, [isOpen, isChangingPw, isRegenerating, isLoggingOutAll, onClose])
 
   if (!isOpen) return null
 

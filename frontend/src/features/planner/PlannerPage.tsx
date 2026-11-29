@@ -1,6 +1,4 @@
 import { useEffect, useState } from 'react'
-import { FIXTURE_CURRENT_USER } from '../../api/planner'
-import { type MemberDirectoryEntry } from '../../api/households'
 import {
   type SharedHouseholdContext,
   type SharedUserContext,
@@ -8,13 +6,18 @@ import {
 import { type ActivityFormPrefill } from './ActivityFormModal'
 import { DailyAgendaView } from './DailyAgendaView'
 
+const DEFAULT_PLANNER_USER: SharedUserContext = {
+  id: 'usr-1',
+  displayName: 'Household Member',
+  role: 'administrator',
+}
+
 interface PlannerPageProps {
   onNavigate: (route: string) => void
   household?: SharedHouseholdContext
   availableHouseholds?: SharedHouseholdContext[]
   onSelectHousehold?: (householdId: string) => void
   currentUser?: SharedUserContext
-  members?: MemberDirectoryEntry[]
   onSignOut?: () => void
   isFixture?: boolean
 }
@@ -32,8 +35,7 @@ export function PlannerPage({
   household = { id: 'hh-sharma-123', name: 'Household', timezone: 'UTC' },
   availableHouseholds = [],
   onSelectHousehold,
-  currentUser = FIXTURE_CURRENT_USER,
-  members = [],
+  currentUser = DEFAULT_PLANNER_USER,
   onSignOut,
 }: PlannerPageProps) {
   const [formPrefill] = useState<ActivityFormPrefill | null>(() => {
@@ -78,7 +80,6 @@ export function PlannerPage({
       availableHouseholds={availableHouseholds}
       onSelectHousehold={onSelectHousehold}
       currentUser={currentUser}
-      members={members}
       onSignOut={onSignOut}
       initialPrefill={formPrefill}
     />

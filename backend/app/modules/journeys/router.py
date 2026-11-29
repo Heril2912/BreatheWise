@@ -11,9 +11,9 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.modules.identity.router import get_current_user_and_session, verify_csrf
 from app.modules.identity.models import Session as DbSession
 from app.modules.identity.models import User
+from app.modules.identity.router import get_current_user_and_session, verify_csrf
 from app.modules.journeys.models import ActivityTravelConsent
 from app.modules.journeys.service import (
     TravelConsentAuthorizationError,

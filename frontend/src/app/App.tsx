@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import '../styles/main.css'
 import { getMe, type UserProfile, ApiError } from '../api/auth'
+import { runPostLoginLocationSetupOnce } from '../shared/deviceLocation'
 import {
   getMyHouseholds,
   getHouseholdMembers,
@@ -9,6 +10,10 @@ import {
   type HouseholdDetailResponse,
 } from '../api/households'
 import { sanitizeReturnTo } from '../shared/routing'
+import {
+  isProtectedWorkspacePath,
+  POST_LOGIN_WORKSPACE_PATHS,
+} from '../shared/navigation'
 import { DevDesignSystemPage } from '../components/DevDesignSystemPage'
 import { LandingPage } from '../features/landing/LandingPage'
 import { LoginPage } from '../features/login/LoginPage'
@@ -27,14 +32,9 @@ import {
   MemberDashboardPage,
   type HouseholdMemberViewModel,
 } from '../features/household/MemberDashboardPage'
-import { HouseholdShell } from '../features/household/HouseholdShell'
-import { clearHomeAirCounts } from '../features/navigation/homeAirCounts'
 import { PlannerPage } from '../features/planner/PlannerPage'
 import { DailyAgendaView } from '../features/planner/DailyAgendaView'
-import { JourneysPage } from '../features/journeys/JourneysPage'
-import { HomeAirPage } from '../features/home-air/HomeAirPage'
 import { AssistantPage } from '../features/assistant/AssistantPage'
-import { TypedAssistantSection } from '../features/planner/TypedAssistantSection'
 import { HouseholdPrivacyModal } from '../features/household/HouseholdPrivacyModal'
 import { AccountSecurityModal } from '../features/auth/AccountSecurityModal'
 
@@ -55,6 +55,15 @@ export function App() {
   })
 
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null)
+  const activeUserIdRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    const userId = currentUser?.id ?? null
+    activeUserIdRef.current = userId
+    if (userId) {
+      void runPostLoginLocationSetupOnce(userId, () => activeUserIdRef.current)
+    }
+  }, [currentUser?.id])
   const [isSessionLoading, setIsSessionLoading] = useState<boolean>(true)
 
   const [myHouseholds, setMyHouseholds] = useState<HouseholdSummary[]>([])
@@ -99,7 +108,6 @@ export function App() {
   const handleSignOut = useCallback(() => {
     contextReqGen.current += 1
     memberReqGen.current += 1
-    clearHomeAirCounts()
     setCurrentUser(null)
     setMyHouseholds([])
     setActiveHouseholdId(null)
@@ -205,13 +213,7 @@ export function App() {
     setCurrentUser(user)
     const fallbackDestination =
       returnPath ||
-      (currentPath === '/planner' ||
-      currentPath === '/activities' ||
-      currentPath === '/assistant' ||
-      currentPath === '/assistant/conversation' ||
-      currentPath === '/assistant/tools' ||
-      currentPath === '/journeys' ||
-      currentPath === '/home-air'
+      (POST_LOGIN_WORKSPACE_PATHS.has(currentPath)
         ? sanitizeReturnTo(currentPath)
         : '/dashboard')
     setReturnPath(null)
@@ -253,7 +255,6 @@ export function App() {
 
   const handleSelectHousehold = async (hhId: string) => {
     if (hhId === activeHouseholdId) return
-    clearHomeAirCounts()
     setActiveHouseholdId(hhId)
     setHouseholdMembers([])
     const memGen = ++memberReqGen.current
@@ -290,22 +291,6 @@ export function App() {
     return (
       <AdminDashboardPage
         onNavigate={handleNavigate}
-        onSignOut={handleSignOut}
-        isFixture={true}
-      />
-    )
-  }
-
-  if (import.meta.env.DEV && currentPath === '/dev-homeair-test') {
-    return (
-      <HomeAirPage
-        onNavigate={handleNavigate}
-        household={{
-          id: 'hh-sharma-123',
-          name: 'Sharma Residence',
-          timezone: 'Asia/Kolkata',
-        }}
-        currentUser={{ id: 'usr-1', displayName: 'Priya Sharma', role: 'administrator' }}
         onSignOut={handleSignOut}
         isFixture={true}
       />
@@ -413,36 +398,6 @@ export function App() {
         />
       )
     }
-    if (currentPath === '/journeys') {
-      return (
-        <JourneysPage
-          onNavigate={handleNavigate}
-          household={{
-            id: 'hh-sharma-123',
-            name: 'Sharma Residence',
-            timezone: 'Asia/Kolkata',
-          }}
-          currentUser={{ id: 'usr-1', displayName: 'Priya Sharma', role: 'administrator' }}
-          onSignOut={handleSignOut}
-          isFixture={true}
-        />
-      )
-    }
-    if (currentPath === '/home-air') {
-      return (
-        <HomeAirPage
-          onNavigate={handleNavigate}
-          household={{
-            id: 'hh-sharma-123',
-            name: 'Sharma Residence',
-            timezone: 'Asia/Kolkata',
-          }}
-          currentUser={{ id: 'usr-1', displayName: 'Priya Sharma', role: 'administrator' }}
-          onSignOut={handleSignOut}
-          isFixture={true}
-        />
-      )
-    }
   }
 
   // Public landing route
@@ -475,15 +430,7 @@ export function App() {
     )
   }
 
-  const isProtectedRoute =
-    currentPath.startsWith('/onboarding') ||
-    currentPath.startsWith('/household') ||
-    currentPath === '/dashboard' ||
-    currentPath.startsWith('/assistant') ||
-    currentPath === '/planner' ||
-    currentPath === '/activities' ||
-    currentPath === '/journeys' ||
-    currentPath === '/home-air'
+  const isProtectedRoute = isProtectedWorkspacePath(currentPath)
 
   if ((isSessionLoading || isHouseholdLoading) && isProtectedRoute) {
     return (
@@ -586,24 +533,29 @@ export function App() {
       role,
     }
 
-    if (currentPath === '/' || currentPath === '/dashboard') {
+    if (currentPath === '/' || currentPath === '/dashboard' || currentPath === '/journeys' || currentPath === '/home-air') {
       return (
         <DailyAgendaView
+          key={hhContext.id}
           mode="home"
           onNavigate={handleNavigate}
           household={hhContext}
           availableHouseholds={availableContexts}
           onSelectHousehold={handleSelectHousehold}
           currentUser={userContext}
-          members={householdMembers}
           onSignOut={handleSignOut}
         />
       )
     }
 
-    if (currentPath === '/assistant' || currentPath === '/assistant/conversation') {
+    if (
+      currentPath === '/assistant' ||
+      currentPath === '/assistant/conversation' ||
+      currentPath === '/assistant/tools'
+    ) {
       return (
         <AssistantPage
+          key={hhContext.id}
           onNavigate={handleNavigate}
           household={hhContext}
           availableHouseholds={availableContexts}
@@ -612,69 +564,18 @@ export function App() {
           onSignOut={handleSignOut}
           isFixture={false}
         />
-      )
-    }
-
-    if (currentPath === '/assistant/tools') {
-      return (
-        <HouseholdShell
-          household={hhContext}
-          availableHouseholds={availableContexts}
-          onSelectHousehold={handleSelectHousehold}
-          currentUser={userContext}
-          members={householdMembers}
-          onNavigate={handleNavigate}
-          onSignOut={handleSignOut}
-          activeNav="assistant"
-        >
-          <TypedAssistantSection
-            householdId={activeHousehold.id}
-            householdTimezone={activeHousehold.timezone}
-            householdName={activeHousehold.name}
-          />
-        </HouseholdShell>
       )
     }
 
     if (currentPath === '/planner' || currentPath === '/activities') {
       return (
         <PlannerPage
+          key={hhContext.id}
           onNavigate={handleNavigate}
           household={hhContext}
           availableHouseholds={availableContexts}
           onSelectHousehold={handleSelectHousehold}
           currentUser={userContext}
-          members={householdMembers}
-          onSignOut={handleSignOut}
-          isFixture={false}
-        />
-      )
-    }
-
-    if (currentPath === '/journeys') {
-      return (
-        <JourneysPage
-          onNavigate={handleNavigate}
-          household={hhContext}
-          availableHouseholds={availableContexts}
-          onSelectHousehold={handleSelectHousehold}
-          currentUser={userContext}
-          members={householdMembers}
-          onSignOut={handleSignOut}
-          isFixture={false}
-        />
-      )
-    }
-
-    if (currentPath === '/home-air') {
-      return (
-        <HomeAirPage
-          onNavigate={handleNavigate}
-          household={hhContext}
-          availableHouseholds={availableContexts}
-          onSelectHousehold={handleSelectHousehold}
-          currentUser={userContext}
-          members={householdMembers}
           onSignOut={handleSignOut}
           isFixture={false}
         />

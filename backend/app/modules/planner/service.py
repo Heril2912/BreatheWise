@@ -5,7 +5,7 @@ from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.modules.households.models import (
@@ -52,6 +52,7 @@ def resolve_household_datetime(
     if dt.tzinfo is not None:
         return dt.astimezone(UTC)
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
     from app.modules.households.models import Household
 
     tz_name = db.execute(
@@ -407,6 +408,7 @@ class ActivityService:
 
         if query.from_date is not None or query.to_date is not None:
             from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
             from app.modules.households.models import Household
 
             tz_name = db.execute(

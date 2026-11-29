@@ -134,21 +134,14 @@ export function useContinuousCapture({
   const mountedRef = useRef(true)
 
   const allowBargeInRef = useRef(allowBargeInWhileSuspended)
-  allowBargeInRef.current = allowBargeInWhileSuspended
   const onBargeInRef = useRef(onBargeInDetected)
-  onBargeInRef.current = onBargeInDetected
   const onTranscriptRef = useRef(onFinalizedTranscript)
-  onTranscriptRef.current = onFinalizedTranscript
 
   useEffect(() => {
-    const prev = sessionIdRef.current
-    sessionIdRef.current = sessionId
-    // Only reset if switching between two distinct active backend sessions,
-    // NOT when transitioning from 'inactive' -> newly created session UUID.
-    if (prev !== 'inactive' && sessionId !== 'inactive' && prev !== sessionId) {
-      cleanupAll('ended')
-    }
-  }, [sessionId])
+    allowBargeInRef.current = allowBargeInWhileSuspended
+    onBargeInRef.current = onBargeInDetected
+    onTranscriptRef.current = onFinalizedTranscript
+  }, [allowBargeInWhileSuspended, onBargeInDetected, onFinalizedTranscript])
 
   const setCaptureState = useCallback((next: ContinuousCaptureState) => {
     stateRef.current = next
@@ -233,8 +226,17 @@ export function useContinuousCapture({
       }
       setCaptureState(nextState)
     },
-    [setCaptureState, stopActiveRecorder]
+    [clearUtteranceBuffers, setCaptureState]
   )
+
+  useEffect(() => {
+    const prev = sessionIdRef.current
+    sessionIdRef.current = sessionId
+    // Reset only when switching between two active backend sessions, not on initial 'inactive' -> UUID transition.
+    if (prev !== 'inactive' && sessionId !== 'inactive' && prev !== sessionId) {
+      cleanupAll('ended')
+    }
+  }, [sessionId, cleanupAll])
 
   // End listening on household change or unmount only
   useEffect(() => {
@@ -567,7 +569,7 @@ export function useContinuousCapture({
       setCaptureState('error')
       return false
     }
-  }, [cleanupAll, setCaptureState, startAnalysisLoop, supportedFormat])
+  }, [cleanupAll, maxBytes, setCaptureState, startAnalysisLoop, supportedFormat])
 
   const suspendCapture = useCallback(() => {
     const cur = stateRef.current

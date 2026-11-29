@@ -193,6 +193,17 @@ export interface EnvironmentalEvaluationResult {
   recommendation: string
   evaluated_at: string
   valid_until?: string | null
+  request_id?: string | null
+  provider_name?: string | null
+  data_kind?: string | null
+  sample_valid_time?: string | null
+  sample_offset_minutes?: number | null
+  location_label?: string | null
+  location_source?: string | null
+  requested_lat?: number | null
+  requested_lon?: number | null
+  grid_lat?: number | null
+  grid_lon?: number | null
 }
 
 export interface AssistantProposeResponse {

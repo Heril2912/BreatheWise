@@ -31,7 +31,8 @@ from app.ai.environmental_pipeline import (
     reassess_upcoming_activities,
     should_resurface_dismissed_advice,
 )
-from app.ai.environmental_resolver import ForecastFact, GeoPoint
+from app.ai.environmental_resolver import ForecastFact, GeoPoint, PlaceResolutionStatus, PlaceSource, resolve_place
+from app.ai.prompt import LMSTUDIO_RESPONSE_SCHEMA
 from app.ai.forecast_adapter import ForecastCoverageStatus
 from app.ai.forecast_cache import ForecastCacheResult
 from app.ai.schemas import (
@@ -85,6 +86,7 @@ def test_environmental_question_routing_boundaries():
     )
     # Must NOT intercept explicit scheduling, update, or cancellation
     assert classify_environmental_question("Schedule a walk if tomorrow's air is suitable.") is None
+    assert classify_environmental_question("Scheduled outdoor walk tomorrow at 8 a.m.") is None
     assert classify_environmental_question("Move my outdoor walk to Sunday.") is None
     assert classify_environmental_question("Cancel tomorrow's walk.") is None
 
@@ -223,3 +225,152 @@ def test_upcoming_reassessment_bounds_and_lifecycle():
     )
     assert should_resurface_dismissed_advice(base, same)[0] is False
     assert should_resurface_dismissed_advice(base, material)[0] is True
+
+
+def test_lmstudio_schema_requires_activity_setting_and_resolve_place_precedence():
+    req = LMSTUDIO_RESPONSE_SCHEMA["schema"]["properties"]["operations"]["items"]["required"]
+    assert "activity_setting" in req
+    assert "activity_setting_evidence" in req
+
+    # Precedence: user device fallback beats household default, but explicit destination never falls back
+    dev_pt = GeoPoint(latitude=37.77, longitude=-122.42)
+    hh_pt = GeoPoint(latitude=34.05, longitude=-118.24)
+    resolved_dev = resolve_place(
+        timezone="UTC",
+        user_device_coordinates=dev_pt,
+        household_coordinates=hh_pt,
+    )
+    assert resolved_dev.status == PlaceResolutionStatus.RESOLVED
+    assert resolved_dev.source == PlaceSource.USER_DEVICE
+
+    resolved_hh = resolve_place(
+        timezone="UTC",
+        user_device_coordinates=None,
+        household_coordinates=hh_pt,
+    )
+    assert resolved_hh.status == PlaceResolutionStatus.RESOLVED
+    assert resolved_hh.source == PlaceSource.HOUSEHOLD_AREA
+
+    ambiguous = resolve_place(
+        timezone="UTC",
+        explicit_location_text="Golden Gate Park",
+        user_device_coordinates=dev_pt,
+        household_coordinates=hh_pt,
+    )
+    assert ambiguous.status == PlaceResolutionStatus.AMBIGUOUS_LOCATION
+
+
+def test_speech_formatter_brief_aqi_warnings_and_unavailable():
+    from app.ai.schemas import AssistantEnvironmentalReadResponse, AssistantProposeResponse, CreateActivityPreview
+    from app.ai.speech_formatter import SpeechFormatter
+
+    now = datetime(2026, 11, 29, 8, 0, tzinfo=UTC)
+    prop = AssistantProposeResponse(
+        workflow_id=uuid.uuid4(),
+        workflow_revision=1,
+        proposal_id=uuid.uuid4(),
+        household_id=uuid.uuid4(),
+        actor_user_id=uuid.uuid4(),
+        operation=CreateActivityPreview(
+            title="Outdoor Walk",
+            scheduled_start=now,
+            evidence=[],
+        ),
+        expires_at=now + timedelta(minutes=15),
+        environmental_review=EnvironmentalEvaluationResult(
+            status=EvaluationStatus.EVALUATED,
+            official_category=UsAqiCategory.UNHEALTHY,
+            advice_severity=AdviceSeverity.HIGH,
+            requires_explicit_review=True,
+            aqi_value=165.0,
+            recommendation="Unhealthy air quality.",
+            evaluated_at=now,
+        ),
+    )
+    sp = SpeechFormatter.format_proposal(prop, tz_name="UTC")
+    assert sp is not None
+    assert "unhealthy" in sp.text.lower()
+    assert "165" not in sp.text
+    assert "open-meteo" not in sp.text.lower()
+
+    prop_haz = prop.model_copy(
+        update={
+            "environmental_review": prop.environmental_review.model_copy(
+                update={"official_category": UsAqiCategory.HAZARDOUS, "aqi_value": 350.0}
+            )
+        }
+    )
+    sp_haz = SpeechFormatter.format_proposal(prop_haz, tz_name="UTC")
+    assert sp_haz is not None
+    assert "hazardous" in sp_haz.text.lower()
+    assert "350" not in sp_haz.text
+
+    env_unavail = AssistantEnvironmentalReadResponse(
+        question_kind=EnvironmentalQuestionKind.AQI,
+        aqi_available=False,
+        weather_available=False,
+        assistant_message="Air quality forecast data is currently unavailable.",
+    )
+    sp_unavail = SpeechFormatter.format_environmental_read(env_unavail)
+    assert "couldn't check" in sp_unavail.text.lower()
+
+
+def test_deterministic_environmental_speech_categories_and_dates():
+    from app.ai.environmental_resolver import TimeResolutionStatus
+    from app.ai.speech_formatter import SpeechFormatter
+
+    now = datetime(2026, 11, 29, 9, 0, tzinfo=UTC)
+    cases = [
+        (UsAqiCategory.GOOD, "good"),
+        (UsAqiCategory.MODERATE, "moderate"),
+        (UsAqiCategory.UNHEALTHY_FOR_SENSITIVE_GROUPS, "unhealthy for sensitive groups"),
+        (UsAqiCategory.UNHEALTHY, "unhealthy"),
+        (UsAqiCategory.VERY_UNHEALTHY, "very unhealthy"),
+        (UsAqiCategory.HAZARDOUS, "hazardous"),
+    ]
+    for cat, expected_phrase in cases:
+        ev = EnvironmentalEvaluationResult(
+            status=EvaluationStatus.EVALUATED,
+            official_category=cat,
+            advice_severity=AdviceSeverity.HIGH,
+            requires_explicit_review=(cat != UsAqiCategory.GOOD),
+            aqi_value=200.0,
+            time_precision=TimeResolutionStatus.EXACT_START_UNKNOWN_DURATION,
+            sample_offset_minutes=30,
+            recommendation="Check.",
+            evaluated_at=now,
+        )
+        out = SpeechFormatter.format_environmental_speech_summary(
+            ev,
+            activity_title="Morning Walk",
+            scheduled_start=datetime(2026, 11, 30, 8, 0),
+            tz_name="Asia/Kolkata",
+            now=now,
+        )
+        assert out is not None
+        assert expected_phrase in out.lower()
+        assert "around" in out.lower()
+        assert "tomorrow morning" in out.lower()
+        assert "200" not in out
+
+    # Specific date formatting
+    ev_exact = EnvironmentalEvaluationResult(
+        status=EvaluationStatus.EVALUATED,
+        official_category=UsAqiCategory.UNHEALTHY,
+        advice_severity=AdviceSeverity.HIGH,
+        requires_explicit_review=True,
+        aqi_value=165.0,
+        time_precision=TimeResolutionStatus.KNOWN_INTERVAL,
+        sample_offset_minutes=0,
+        recommendation="Unhealthy.",
+        evaluated_at=now,
+    )
+    out_date = SpeechFormatter.format_environmental_speech_summary(
+        ev_exact,
+        activity_title="Walk",
+        scheduled_start=datetime(2026, 12, 2, 10, 0),
+        tz_name="Asia/Kolkata",
+        now=now,
+    )
+    assert out_date is not None
+    assert "during your walk on december 2" in out_date.lower()

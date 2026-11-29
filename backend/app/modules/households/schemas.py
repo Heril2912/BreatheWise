@@ -212,3 +212,19 @@ class UpdatePrivacyPreferenceRequest(BaseModel):
     version: int = Field(
         ..., description="Expected current version for optimistic concurrency."
     )
+
+
+class HouseholdLocationUpdateRequest(BaseModel):
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
+    label: str | None = Field(default=None, max_length=120)
+
+
+class HouseholdLocationResponse(BaseModel):
+    household_id: uuid.UUID
+    has_location: bool
+    approximate_latitude: float | None = None
+    approximate_longitude: float | None = None
+    label: str | None = None
+    updated_at: datetime | None = None
+    can_edit: bool = False

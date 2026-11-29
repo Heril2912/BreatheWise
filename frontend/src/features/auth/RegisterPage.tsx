@@ -1,4 +1,4 @@
-import { useState, useRef, type FormEvent } from 'react'
+import { useState, useRef, useEffect, type FormEvent } from 'react'
 import { PASSWORD_POLICY, validatePassword, validateEmail } from '../../shared/passwordPolicy'
 import { registerUser, acknowledgeRecoveryCodes } from '../../api/auth'
 import { RecoveryCodeCard } from './RecoveryCodeCard'
@@ -35,6 +35,10 @@ export function RegisterPage({ onNavigate, onRegisterSuccess }: RegisterPageProp
   const emailInputRef = useRef<HTMLInputElement>(null)
   const passwordInputRef = useRef<HTMLInputElement>(null)
   const confirmPasswordInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    document.title = 'Create account · BreatheWise'
+  }, [])
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -176,7 +180,7 @@ export function RegisterPage({ onNavigate, onRegisterSuccess }: RegisterPageProp
         <div className="brand-body">
           <h1 className="brand-headline">Start breathing easier.</h1>
           <p className="brand-supporting">
-            Set up your household space to coordinate air awareness, routines, and journeys.
+            Set up your household space to coordinate daily routines and air-quality awareness.
           </p>
         </div>
 

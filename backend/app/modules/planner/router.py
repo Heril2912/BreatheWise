@@ -8,6 +8,7 @@ from app.core.database import get_db
 from app.modules.identity.models import Session as DbSession
 from app.modules.identity.models import User
 from app.modules.identity.router import get_current_user_and_session, verify_csrf
+from app.modules.planner.progress_service import ProgressService
 from app.modules.planner.schemas import (
     ActivityCompleteRequest,
     ActivityListQuery,
@@ -26,7 +27,6 @@ from app.modules.planner.schemas import (
     SubjectTypeEnum,
 )
 from app.modules.planner.service import ActivityService
-from app.modules.planner.progress_service import ProgressService
 
 router = APIRouter(prefix="/api/v1/households/{household_id}/activities", tags=["planner-activities"])
 
