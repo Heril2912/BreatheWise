@@ -35,14 +35,16 @@ async def lifespan(app: FastAPI):
     # Startup: Launch non-blocking background retention cleanup worker
     start_retention_worker()
     # Startup: Bounded recovery/cleanup of stale transcription temp directories
-    try:
-        cleaned_dirs = cleanup_stale_temp_dirs()
-        if cleaned_dirs > 0:
-            logger.info("Cleaned %d stale transcription temp dirs", cleaned_dirs)
-    except Exception as exc:
-        logger.warning(
-            "Stale transcription temp cleanup error on startup: %s", exc
-        )
+    # Only run when local Moonshine STT is enabled (skipped in hosted voice-disabled mode)
+    if settings.MOONSHINE_ENABLED:
+        try:
+            cleaned_dirs = cleanup_stale_temp_dirs()
+            if cleaned_dirs > 0:
+                logger.info("Cleaned %d stale transcription temp dirs", cleaned_dirs)
+        except Exception as exc:
+            logger.warning(
+                "Stale transcription temp cleanup error on startup: %s", exc
+            )
     try:
         yield
     finally:
