@@ -8,3 +8,4 @@ psycopg[binary]
 httpx
 argon2-cffi
 google-genai
+python-multipart

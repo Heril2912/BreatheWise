@@ -13,6 +13,7 @@ dependencies = [
     "httpx",
     "argon2-cffi",
     "google-genai",
+    "python-multipart",
 ]
 
 [tool.ruff]
