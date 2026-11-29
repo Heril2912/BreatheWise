@@ -9,10 +9,18 @@
  * - No password length restrictions on login.
  */
 
+const parsedMinLength = Number(import.meta.env.VITE_PASSWORD_MIN_LENGTH)
+const minLength =
+  Number.isInteger(parsedMinLength) && parsedMinLength >= 8
+    ? parsedMinLength
+    : import.meta.env.PROD
+      ? 15
+      : 8
+
 export const PASSWORD_POLICY = {
-  minLength: 8,
+  minLength,
   maxLength: 128,
-  description: 'Use at least 8 characters. Spaces, numbers, and symbols are welcome.',
+  description: `Use at least ${minLength} characters. Spaces, numbers, and symbols are welcome.`,
 }
 
 export function validatePassword(password: string): { valid: boolean; error?: string } {

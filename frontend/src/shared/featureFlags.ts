@@ -29,3 +29,7 @@ function resolveMockFlag(envValue: string | undefined, fallbackEnv: string | und
 export function isAssistantMocked(): boolean {
   return resolveMockFlag(import.meta.env.VITE_MOCK_ASSISTANT, import.meta.env.VITE_USE_MOCKS)
 }
+
+export function isVoiceEnabled(): boolean {
+  return import.meta.env.VITE_VOICE_ENABLED !== 'false'
+}
