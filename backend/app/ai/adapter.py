@@ -1,24 +1,31 @@
 """
-LM Studio HTTP adapter for structured AI interpretation.
+AI Interpretation Provider Adapters (Gemini Developer API + LM Studio Rollback).
 
-Adheres strictly to Phase 2B.2 specifications:
-- Async HTTP client with strict connection and read timeouts.
-- Explicit prohibition on following external redirects (to prevent credential leakage).
-- Strict model pinning (no user-supplied overrides).
-- JSON Schema structured outputs.
-- Normalized error handling without leaking tokens or raw internal errors.
+Adheres strictly to security and contract boundaries:
+- Fixed trusted HTTPS endpoint for Gemini (no user-supplied base URLs or models).
+- Explicit backend API key injection with placeholder rejection and zero secret logging.
+- Strict JSON Schema structured outputs with server-side Pydantic validation.
+- Bounded timeouts, concurrency, and at most one transient retry within the turn deadline.
+- Normalized error handling without leaking tokens, prompts, or raw internal errors.
 """
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import json
 import logging
+import random
 import time
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
+from google import genai
+from google.genai import errors as genai_errors
+from google.genai import types as genai_types
 
 from app.ai.exceptions import (
+    AIInterpretationError,
     ProviderAuthenticationError,
     ProviderDisabledError,
     ProviderModelNotFoundError,
@@ -28,10 +35,26 @@ from app.ai.exceptions import (
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
+from app.ai.guardrails import is_placeholder_secret
 from app.ai.prompt import LMSTUDIO_RESPONSE_SCHEMA
 from app.core.config import Settings, settings
 
 logger = logging.getLogger(__name__)
+
+_THINKING_LEVEL_MAP: dict[str, genai_types.ThinkingLevel] = {
+    "low": genai_types.ThinkingLevel.LOW,
+    "medium": genai_types.ThinkingLevel.MEDIUM,
+    "high": genai_types.ThinkingLevel.HIGH,
+}
+
+_SAFETY_BLOCK_FINISH_REASONS = {
+    "SAFETY",
+    "RECITATION",
+    "BLOCKLIST",
+    "PROHIBITED_CONTENT",
+    "SPII",
+    "MODEL_ARMOR",
+}
 
 
 class ProviderGenerationResult:
@@ -46,6 +69,9 @@ class ProviderGenerationResult:
         prompt_tokens: int | None = None,
         completion_tokens: int | None = None,
         total_tokens: int | None = None,
+        thoughts_tokens: int | None = None,
+        attempt_count: int = 1,
+        provider: str = "lmstudio",
     ):
         self.raw_content = raw_content
         self.parsed_json = parsed_json
@@ -54,11 +80,437 @@ class ProviderGenerationResult:
         self.prompt_tokens = prompt_tokens
         self.completion_tokens = completion_tokens
         self.total_tokens = total_tokens
+        self.thoughts_tokens = thoughts_tokens
+        self.attempt_count = attempt_count
+        self.provider = provider
+
+
+class InterpretationAdapter(Protocol):
+    """Protocol implemented by interpretation provider adapters."""
+
+    async def generate_interpretation(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        candidate_ids: list[str] | None = None,
+    ) -> ProviderGenerationResult: ...
+
+    async def aclose(self) -> None: ...
+
+
+def translate_schema_for_gemini(
+    base_schema: dict[str, Any],
+    *,
+    candidate_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """
+    Translates the authoritative interpretation JSON Schema into a Gemini
+    `response_json_schema`-compatible schema without dropping business constraints.
+    - Converts type arrays (e.g. ["string", "null"]) into `anyOf` branches.
+    - Separates `None` out of `enum` into a `{"type": "null"}` branch.
+    - Strips unsupported string length keywords (`minLength`, `maxLength`),
+      which remain strictly enforced server-side by Pydantic.
+    """
+    schema = copy.deepcopy(base_schema)
+    if candidate_ids:
+        schema["properties"]["operations"]["items"]["properties"]["target_activity_id"] = {
+            "type": ["string", "null"],
+            "enum": list(candidate_ids) + [None],
+        }
+
+    def _transform(node: Any) -> Any:
+        if not isinstance(node, dict):
+            return node
+
+        out: dict[str, Any] = {}
+        for k, v in node.items():
+            if k in ("minLength", "maxLength"):
+                continue
+            if k == "properties" and isinstance(v, dict):
+                out[k] = {pk: _transform(pv) for pk, pv in v.items()}
+            elif k == "items":
+                out[k] = _transform(v)
+            elif k in ("anyOf", "oneOf") and isinstance(v, list):
+                out[k] = [_transform(item) for item in v]
+            else:
+                out[k] = v
+
+        node_type = out.get("type")
+        if isinstance(node_type, list):
+            has_null = "null" in node_type
+            non_null_types = [t for t in node_type if t != "null"]
+            enum_vals = out.pop("enum", None)
+
+            if len(non_null_types) == 1:
+                primary: dict[str, Any] = {
+                    k: v for k, v in out.items() if k != "type"
+                }
+                primary["type"] = non_null_types[0]
+                if enum_vals is not None:
+                    non_null_enum = [e for e in enum_vals if e is not None]
+                    if non_null_enum:
+                        primary["enum"] = non_null_enum
+                if has_null:
+                    return {"anyOf": [primary, {"type": "null"}]}
+                return primary
+
+        return out
+
+    return _transform(schema)
+
+
+def _strip_markdown_fences(content: str) -> str:
+    clean = content.strip()
+    if clean.startswith("```"):
+        lines = clean.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].startswith("```"):
+            lines = lines[:-1]
+        clean = "\n".join(lines).strip()
+    return clean
+
+
+def _extract_retry_after_seconds(exc: genai_errors.APIError) -> float | None:
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    raw = headers.get("retry-after") or headers.get("Retry-After")
+    if not raw:
+        return None
+    try:
+        val = float(raw)
+        if val > 0:
+            return min(val, 5.0)
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
+def _is_daily_or_project_quota_exhausted(exc: genai_errors.APIError) -> bool:
+    resp_json = getattr(exc, "details", None) or getattr(exc, "response_json", None)
+    if not isinstance(resp_json, dict):
+        return False
+    err = resp_json.get("error")
+    if not isinstance(err, dict):
+        return False
+    details = err.get("details")
+    if isinstance(details, list):
+        for item in details:
+            if not isinstance(item, dict):
+                continue
+            for v in item.get("violations", []) or []:
+                if isinstance(v, dict):
+                    qid = str(v.get("quotaId", "")).lower()
+                    if "perday" in qid or "daily" in qid:
+                        return True
+    return False
+
+
+class GeminiAdapter:
+    """
+    Stateless Gemini Developer API adapter using the official `google-genai` SDK.
+    """
+
+    def __init__(
+        self,
+        config: Settings | None = None,
+        client: genai.Client | None = None,
+    ) -> None:
+        self.config = config or settings
+        self._injected_client = client
+        self._client: genai.Client | None = client
+
+    def _get_client(self) -> genai.Client:
+        if self._client is not None:
+            return self._client
+
+        api_key = self.config.GEMINI_API_KEY.get_secret_value().strip()
+        if is_placeholder_secret(api_key):
+            raise ProviderAuthenticationError(
+                "Gemini API key is not configured. Populate GEMINI_API_KEY in backend/.env."
+            )
+
+        timeout_ms = max(1000, int(self.config.GEMINI_REQUEST_TIMEOUT_SECONDS * 1000))
+        http_options = genai_types.HttpOptions(
+            base_url=self.config.GEMINI_BASE_URL,
+            timeout=timeout_ms,
+            retry_options=genai_types.HttpRetryOptions(attempts=1),
+        )
+        self._client = genai.Client(
+            api_key=api_key,
+            vertexai=False,
+            http_options=http_options,
+        )
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None and self._injected_client is None:
+            try:
+                await self._client.aio.aclose()
+            except (OSError, RuntimeError) as exc:
+                logger.debug("Ignoring Gemini client close error: %s", type(exc).__name__)
+            finally:
+                self._client = None
+
+    async def generate_interpretation(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        candidate_ids: list[str] | None = None,
+    ) -> ProviderGenerationResult:
+        if not self.config.AI_INTERPRETATION_ENABLED or not self.config.GEMINI_ENABLED:
+            raise ProviderDisabledError("AI interpretation is disabled in configuration.")
+
+        api_key = self.config.GEMINI_API_KEY.get_secret_value().strip()
+        if is_placeholder_secret(api_key):
+            raise ProviderAuthenticationError(
+                "Gemini API key is not configured. Populate GEMINI_API_KEY in backend/.env."
+            )
+
+        system_parts = [
+            m["content"] for m in messages if m.get("role") == "system" and m.get("content")
+        ]
+        user_parts = [
+            m["content"] for m in messages if m.get("role") != "system" and m.get("content")
+        ]
+        system_instruction = "\n\n".join(system_parts) if system_parts else None
+        user_content = "\n\n".join(user_parts)
+
+        gemini_schema = translate_schema_for_gemini(
+            LMSTUDIO_RESPONSE_SCHEMA["schema"],
+            candidate_ids=candidate_ids,
+        )
+        thinking_level = _THINKING_LEVEL_MAP[self.config.GEMINI_THINKING_LEVEL]
+        gen_config = genai_types.GenerateContentConfig(
+            system_instruction=system_instruction,
+            response_mime_type="application/json",
+            response_json_schema=gemini_schema,
+            max_output_tokens=self.config.GEMINI_MAX_OUTPUT_TOKENS,
+            thinking_config=genai_types.ThinkingConfig(
+                thinking_level=thinking_level,
+                include_thoughts=False,
+            ),
+            store=False,
+        )
+
+        client = self._get_client()
+        start_time = time.perf_counter()
+        total_budget = self.config.GEMINI_TOTAL_TIMEOUT_SECONDS
+        deadline = start_time + total_budget
+        max_attempts = 1 + self.config.GEMINI_MAX_RETRIES
+
+        async def _run_bounded() -> tuple[Any, int]:
+            attempt = 0
+            while attempt < max_attempts:
+                attempt += 1
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0.1:
+                    raise ProviderTimeoutError("Gemini request exceeded overall time budget.")
+                per_attempt_timeout = min(self.config.GEMINI_REQUEST_TIMEOUT_SECONDS, remaining)
+                try:
+                    response = await asyncio.wait_for(
+                        client.aio.models.generate_content(
+                            model=self.config.GEMINI_MODEL,
+                            contents=user_content,
+                            config=gen_config,
+                        ),
+                        timeout=per_attempt_timeout,
+                    )
+                    return response, attempt
+                except genai_errors.APIError as exc:
+                    status_code = getattr(exc, "code", None)
+                    logger.warning(
+                        "Gemini APIError status=%s attempt=%d/%d",
+                        status_code,
+                        attempt,
+                        max_attempts,
+                    )
+                    if status_code in (401, 403):
+                        raise ProviderAuthenticationError(
+                            "Gemini authentication failed: invalid or unauthorized API key."
+                        ) from exc
+                    if status_code == 404:
+                        raise ProviderModelNotFoundError(
+                            f"Configured model '{self.config.GEMINI_MODEL}' was not found or is unavailable."
+                        ) from exc
+                    if status_code == 400:
+                        raise ProviderResponseError(
+                            "Gemini rejected the interpretation request or schema.",
+                            code="HTTP_400",
+                        ) from exc
+                    if status_code == 429:
+                        if (
+                            attempt < max_attempts
+                            and not _is_daily_or_project_quota_exhausted(exc)
+                        ):
+                            retry_after = _extract_retry_after_seconds(exc)
+                            delay = retry_after if retry_after is not None else random.uniform(0.4, 1.0)
+                            if (deadline - time.perf_counter()) > (delay + 1.5):
+                                await asyncio.sleep(delay)
+                                continue
+                        raise ProviderRateLimitError(
+                            "Gemini rate limit or quota exceeded. Please try again shortly."
+                        ) from exc
+                    if status_code in (500, 502, 503, 504):
+                        if attempt < max_attempts:
+                            delay = random.uniform(0.4, 1.0)
+                            if (deadline - time.perf_counter()) > (delay + 1.5):
+                                await asyncio.sleep(delay)
+                                continue
+                        raise ProviderUnavailableError(
+                            "Gemini service is temporarily unavailable."
+                        ) from exc
+                    raise ProviderResponseError(
+                        f"Gemini returned HTTP error {status_code or 'unknown'}.",
+                        code=f"HTTP_{status_code}" if status_code else "PROVIDER_ERROR",
+                    ) from exc
+                except (TimeoutError, httpx.TimeoutException) as exc:
+                    logger.warning("Gemini request timed out on attempt=%d/%d", attempt, max_attempts)
+                    raise ProviderTimeoutError(
+                        "Gemini response generation exceeded timeout budget."
+                    ) from exc
+                except (OSError, httpx.ConnectError) as exc:
+                    logger.warning(
+                        "Gemini transport failure type=%s attempt=%d/%d",
+                        type(exc).__name__,
+                        attempt,
+                        max_attempts,
+                    )
+                    if attempt < max_attempts:
+                        delay = random.uniform(0.3, 0.8)
+                        if (deadline - time.perf_counter()) > (delay + 1.5):
+                            await asyncio.sleep(delay)
+                            continue
+                    raise ProviderUnavailableError(
+                        "Could not reach Gemini API service."
+                    ) from exc
+                except AIInterpretationError:
+                    raise
+                except Exception as exc:
+                    logger.error(
+                        "Unexpected error in Gemini communication: %s",
+                        type(exc).__name__,
+                    )
+                    raise ProviderUnavailableError(
+                        "Unexpected error communicating with Gemini API."
+                    ) from exc
+
+            raise ProviderUnavailableError("Gemini request failed after bounded retries.")
+
+        try:
+            response, attempt_count = await asyncio.wait_for(
+                _run_bounded(),
+                timeout=total_budget + 0.5,
+            )
+        except TimeoutError as exc:
+            raise ProviderTimeoutError("Gemini request exceeded overall time budget.") from exc
+
+        duration_ms = (time.perf_counter() - start_time) * 1000.0
+        return self._process_gemini_response(response, duration_ms, attempt_count)
+
+    def _process_gemini_response(
+        self,
+        response: Any,
+        duration_ms: float,
+        attempt_count: int,
+    ) -> ProviderGenerationResult:
+        prompt_feedback = getattr(response, "prompt_feedback", None)
+        block_reason = getattr(prompt_feedback, "block_reason", None)
+        if block_reason is not None and str(block_reason) not in ("", "BLOCK_REASON_UNSPECIFIED"):
+            raise ProviderResponseError(
+                "Request was blocked by provider safety policy.",
+                code="PROVIDER_SAFETY_BLOCKED",
+            )
+
+        candidates = getattr(response, "candidates", None)
+        if not candidates or not isinstance(candidates, list):
+            raise ProviderOutputParseError(
+                "Provider response returned no candidates.",
+                code="EMPTY_CANDIDATES",
+            )
+
+        candidate = candidates[0]
+        raw_finish = getattr(candidate, "finish_reason", None)
+        finish_reason = (
+            raw_finish.name if hasattr(raw_finish, "name") else str(raw_finish) if raw_finish else None
+        )
+
+        if finish_reason == "MAX_TOKENS":
+            raise ProviderOutputParseError(
+                "Model generation was truncated due to output token limit.",
+                code="GENERATION_TRUNCATED",
+            )
+        if finish_reason in _SAFETY_BLOCK_FINISH_REASONS:
+            raise ProviderResponseError(
+                "Model output was blocked by provider safety policy.",
+                code="PROVIDER_SAFETY_BLOCKED",
+            )
+        if finish_reason and finish_reason not in ("STOP", "FINISH_REASON_UNSPECIFIED"):
+            raise ProviderOutputParseError(
+                f"Model stopped with unexpected finish reason: {finish_reason}.",
+                code="UNEXPECTED_FINISH_REASON",
+            )
+
+        content_text = ""
+        cand_content = getattr(candidate, "content", None)
+        parts = getattr(cand_content, "parts", None) if cand_content else None
+        if parts and isinstance(parts, list):
+            text_chunks = [
+                part.text
+                for part in parts
+                if not getattr(part, "thought", False) and isinstance(getattr(part, "text", None), str)
+            ]
+            content_text = "".join(text_chunks)
+        elif isinstance(getattr(response, "text", None), str):
+            content_text = response.text
+
+        if not content_text or not content_text.strip():
+            raise ProviderOutputParseError(
+                "Generated content is missing or empty.",
+                code="EMPTY_OUTPUT",
+            )
+
+        clean_content = _strip_markdown_fences(content_text)
+        try:
+            parsed_json = json.loads(clean_content)
+        except Exception as exc:
+            raise ProviderOutputParseError(
+                "Generated content could not be parsed as valid JSON.",
+                code="MALFORMED_JSON",
+            ) from exc
+
+        if not isinstance(parsed_json, dict):
+            raise ProviderOutputParseError(
+                "Generated JSON root must be an object.",
+                code="MALFORMED_JSON",
+            )
+
+        usage = getattr(response, "usage_metadata", None)
+        prompt_tokens = getattr(usage, "prompt_token_count", None) if usage else None
+        completion_tokens = getattr(usage, "candidates_token_count", None) if usage else None
+        thoughts_tokens = getattr(usage, "thoughts_token_count", None) if usage else None
+        total_tokens = getattr(usage, "total_token_count", None) if usage else None
+
+        return ProviderGenerationResult(
+            raw_content=content_text,
+            parsed_json=parsed_json,
+            finish_reason=finish_reason,
+            duration_ms=duration_ms,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            thoughts_tokens=thoughts_tokens,
+            attempt_count=attempt_count,
+            provider="gemini",
+        )
 
 
 class LMStudioAdapter:
     """
     HTTP Adapter communicating with LM Studio's OpenAI-compatible /v1/chat/completions endpoint.
+    Retained strictly as an explicit rollback option (LLM_PROVIDER=lmstudio).
     """
 
     def __init__(
@@ -68,6 +520,9 @@ class LMStudioAdapter:
     ):
         self.config = config or settings
         self._custom_client = http_client
+
+    async def aclose(self) -> None:
+        return None
 
     async def generate_interpretation(
         self,
@@ -79,7 +534,7 @@ class LMStudioAdapter:
         """
         Executes a bounded, authenticated structured chat completion against LM Studio.
         """
-        if not self.config.LMSTUDIO_ENABLED:
+        if not self.config.AI_INTERPRETATION_ENABLED or not self.config.LMSTUDIO_ENABLED:
             raise ProviderDisabledError("LM Studio integration is disabled in configuration.")
 
         api_key = self.config.LMSTUDIO_API_KEY.get_secret_value()
@@ -248,4 +703,20 @@ class LMStudioAdapter:
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
+            provider="lmstudio",
         )
+
+
+def create_interpretation_adapter(
+    config: Settings | None = None,
+) -> InterpretationAdapter:
+    """
+    Factory returning the configured interpretation provider adapter.
+    Never silently falls back or races multiple providers.
+    """
+    cfg = config or settings
+    if cfg.LLM_PROVIDER == "gemini":
+        return GeminiAdapter(config=cfg)
+    if cfg.LLM_PROVIDER == "lmstudio":
+        return LMStudioAdapter(config=cfg)
+    raise ValueError(f"Unsupported LLM_PROVIDER: {cfg.LLM_PROVIDER}")

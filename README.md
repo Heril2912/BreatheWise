@@ -176,6 +176,34 @@ npm run build
 
 ---
 
+## AI Assistant Configuration (Gemini Developer API)
+
+BreatheWise uses the **Gemini Developer API** (`gemini-3.8-flash` by default) via the official Python `google-genai` SDK on the FastAPI backend for structured text interpretation. Local speech-to-text (Moonshine) and text-to-speech (Kokoro) remain unchanged and local; LM Studio is no longer required for ordinary assistant use.
+
+### Setup & Key Configuration
+1. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey) under a dedicated BreatheWise project (keep the key restricted to the Gemini API).
+2. Enter the key privately in `backend/.env` only (never in `frontend/`, `VITE_*` variables, or Git):
+   ```dotenv
+   LLM_PROVIDER=gemini
+   GEMINI_MODEL=gemini-3.8-flash
+   GEMINI_API_KEY=<your_private_api_key>
+   ```
+3. Restart the backend API server (`python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000`).
+4. To quickly disable AI inference without affecting manual planner workflows, set `AI_INTERPRETATION_ENABLED=false` in `backend/.env` and restart the backend.
+5. **Key rotation**: Replace `GEMINI_API_KEY` in `backend/.env` (or your host's backend secret manager), restart/redeploy the backend, and revoke the old key in Google AI Studio.
+
+### Data Boundary & Terms Notes
+- **What is sent to Gemini**: Only the finalized user turn text, request-local timestamp/timezone, bounded recent conversation turns, bounded candidate activity summaries (`id`, `title`, `status`, `scheduled_date`/`scheduled_start`, `subject_type`), active focus/draft context, and the system instruction/JSON schema.
+- **What stays local**: Raw audio (STT/TTS), database credentials, session cookies, CSRF tokens, recovery codes, precise street addresses/coordinates, AQI forecast data, and full managed-child profiles.
+- **Billing & retention**: Unpaid (free-tier) API usage may be used for product improvement under Google's terms; prefer a billing-enabled project for real household data. Paid-service terms differ from unpaid terms, but are not a zero-retention guarantee.
+- **Age & audience**: Operate the assistant as adult-operated and preserve guardian controls; review Google's current API terms regarding under-18 access before any wider family release.
+- **Process-local limits**: Built-in concurrency, per-user/household rate limits, and daily request/token budgets are enforced in-process for single-worker local deployments. Multi-worker deployments require shared PostgreSQL atomic accounting.
+
+### Explicit Rollback to LM Studio
+To roll back to local LM Studio inference without code changes, set `LLM_PROVIDER=lmstudio` (and ensure `LMSTUDIO_BASE_URL`, `LMSTUDIO_MODEL`, and `LMSTUDIO_API_KEY` are configured) in `backend/.env` and restart the backend.
+
+---
+
 ## Architecture & Decision Record
 
 See [docs/decisions/0001_initial_development_foundation.md](docs/decisions/0001_initial_development_foundation.md) for architectural records regarding Docker Compose PostgreSQL 16 Alpine, native frontend/backend execution, and dependency management decisions.
