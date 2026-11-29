@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.ai.audio import cleanup_stale_temp_dirs
+from app.ai.router import close_interpretation_service
 from app.ai.router import router as assistant_router
 from app.core.config import settings
 from app.core.database import engine
@@ -47,8 +48,9 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        # Shutdown: Gracefully stop background worker
+        # Shutdown: Gracefully stop background worker and close AI provider client
         await stop_retention_worker()
+        await close_interpretation_service()
 
 
 app = FastAPI(title="BreatheWise API", lifespan=lifespan)

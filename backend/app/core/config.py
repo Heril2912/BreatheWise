@@ -37,7 +37,35 @@ class Settings(BaseSettings):
         default=SecretStr("insecure-dev-secret-key-change-in-production")
     )
 
-    # LM Studio / Local AI Configuration (Phase 2B.2)
+    # AI Interpretation Provider Selection & Kill-Switch
+    LLM_PROVIDER: str = "gemini"  # "gemini" (default) or "lmstudio" (explicit rollback)
+    AI_INTERPRETATION_ENABLED: bool = True
+
+    # Gemini Developer API Configuration
+    GEMINI_ENABLED: bool = True
+    GEMINI_API_KEY: SecretStr = Field(default=SecretStr(""))
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com"
+    GEMINI_THINKING_LEVEL: str = "low"  # Supported: "low", "medium", "high" ("minimal" unsupported)
+    GEMINI_CONNECT_TIMEOUT_SECONDS: float = 5.0
+    GEMINI_REQUEST_TIMEOUT_SECONDS: float = 12.0
+    GEMINI_TOTAL_TIMEOUT_SECONDS: float = 24.0
+    GEMINI_MAX_RETRIES: int = 1
+    GEMINI_MAX_INPUT_CHARS: int = 2000
+    GEMINI_MAX_OUTPUT_TOKENS: int = 1536
+    GEMINI_MAX_CANDIDATES: int = 10
+
+    # Process-Local AI Admission, Rate Limits & Daily Budgets
+    # Note: Enforced in-process for single-worker local deployments; multi-worker
+    # deployments require shared PostgreSQL atomic accounting for global enforcement.
+    AI_MAX_CONCURRENT_REQUESTS: int = 4
+    AI_MAX_QUEUE_WAIT_SECONDS: float = 2.0
+    AI_USER_REQUESTS_PER_MINUTE: int = 12
+    AI_HOUSEHOLD_REQUESTS_PER_MINUTE: int = 30
+    AI_DAILY_REQUEST_BUDGET: int = 500
+    AI_DAILY_TOKEN_BUDGET: int = 500000
+
+    # LM Studio / Local AI Configuration (Explicit Rollback Option)
     LMSTUDIO_ENABLED: bool = True
     LMSTUDIO_BASE_URL: str = "http://127.0.0.1:1234/v1"
     LMSTUDIO_MODEL: str = "qwen/qwen3-4b-2507"
@@ -108,6 +136,51 @@ class Settings(BaseSettings):
     AQI_DIAGNOSTIC_LOGS: bool = False
 
     @model_validator(mode="after")
+    def check_ai_security_guards(self) -> Settings:
+        provider = self.LLM_PROVIDER.strip().lower()
+        if provider not in ("gemini", "lmstudio"):
+            raise ValueError(
+                f"Invalid LLM_PROVIDER '{self.LLM_PROVIDER}'. Must be 'gemini' or 'lmstudio'."
+            )
+        self.LLM_PROVIDER = provider
+
+        normalized_base = self.GEMINI_BASE_URL.strip().rstrip("/")
+        if normalized_base != "https://generativelanguage.googleapis.com":
+            raise ValueError(
+                "GEMINI_BASE_URL must remain the trusted Google endpoint "
+                "'https://generativelanguage.googleapis.com'."
+            )
+        self.GEMINI_BASE_URL = normalized_base
+
+        model = self.GEMINI_MODEL.strip()
+        if not model or any(ch.isspace() for ch in model) or "latest" in model.lower():
+            raise ValueError(
+                "GEMINI_MODEL must be an explicit pinned model identifier (never a dynamic 'latest' alias)."
+            )
+        self.GEMINI_MODEL = model
+
+        thinking = self.GEMINI_THINKING_LEVEL.strip().lower()
+        if thinking not in ("low", "medium", "high"):
+            raise ValueError(
+                "GEMINI_THINKING_LEVEL must be 'low', 'medium', or 'high' ('minimal' is unsupported)."
+            )
+        self.GEMINI_THINKING_LEVEL = thinking
+
+        if not (0 <= self.GEMINI_MAX_RETRIES <= 1):
+            raise ValueError("GEMINI_MAX_RETRIES must be 0 or 1.")
+        if self.GEMINI_REQUEST_TIMEOUT_SECONDS <= 0:
+            raise ValueError("GEMINI_REQUEST_TIMEOUT_SECONDS must be positive.")
+        if self.GEMINI_TOTAL_TIMEOUT_SECONDS < self.GEMINI_REQUEST_TIMEOUT_SECONDS:
+            raise ValueError(
+                "GEMINI_TOTAL_TIMEOUT_SECONDS must be >= GEMINI_REQUEST_TIMEOUT_SECONDS."
+            )
+        if self.GEMINI_TOTAL_TIMEOUT_SECONDS > 28.0:
+            raise ValueError(
+                "GEMINI_TOTAL_TIMEOUT_SECONDS must not exceed 28.0s to stay within the 30s client deadline."
+            )
+        return self
+
+    @model_validator(mode="after")
     def check_production_safety(self) -> Settings:
         if self.APP_ENV == "production":
             if self.PASSWORD_MIN_LENGTH < 15:
@@ -125,7 +198,7 @@ class Settings(BaseSettings):
         return self
 
     model_config = SettingsConfigDict(
-        env_file=ENV_FILE,
+        env_file=(BACKEND_DIR.parent / ".env", ENV_FILE),
         env_file_encoding="utf-8",
         extra="ignore",
     )

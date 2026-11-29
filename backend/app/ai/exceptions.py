@@ -49,6 +49,20 @@ class ProviderRateLimitError(AIInterpretationError):
         super().__init__(message, code="RATE_LIMITED")
 
 
+class ProviderBusyError(AIInterpretationError):
+    """Raised when local concurrency queue or duplicate in-flight guard rejects a request."""
+
+    def __init__(self, message: str = "AI assistant is busy handling another request. Please try again."):
+        super().__init__(message, code="PROVIDER_BUSY")
+
+
+class ProviderBudgetExceededError(AIInterpretationError):
+    """Raised when configured user/household rate limit or daily application budget is reached."""
+
+    def __init__(self, message: str = "AI assistant usage limit reached. Please try again later or use the manual planner."):
+        super().__init__(message, code="BUDGET_EXCEEDED")
+
+
 class ProviderModelNotFoundError(AIInterpretationError):
     """Raised when the configured model identifier is missing or unavailable."""
 

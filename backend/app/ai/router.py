@@ -139,6 +139,64 @@ def get_interpretation_service() -> InterpretationService:
     return _interpretation_service
 
 
+async def close_interpretation_service() -> None:
+    global _interpretation_service
+    if _interpretation_service is not None:
+        await _interpretation_service.aclose()
+        _interpretation_service = None
+
+
+@router.get(
+    "/readiness",
+    status_code=status.HTTP_200_OK,
+)
+def get_assistant_readiness(
+    household_id: uuid.UUID,
+    auth: tuple[User, DbSession] = Depends(get_current_user_and_session),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """
+    Authenticated, non-quota-consuming readiness status for the active AI provider.
+    Never calls Gemini or serializes secrets.
+    """
+    actor, _ = auth
+    ActivityService.verify_active_membership(db, household_id, actor.id)
+
+    from app.ai.guardrails import is_placeholder_secret
+
+    provider = settings.LLM_PROVIDER
+    if not settings.AI_INTERPRETATION_ENABLED:
+        return {
+            "provider": provider,
+            "model": settings.GEMINI_MODEL if provider == "gemini" else settings.LMSTUDIO_MODEL,
+            "enabled": False,
+            "configured": False,
+            "status": "disabled",
+        }
+
+    if provider == "gemini":
+        configured = not is_placeholder_secret(settings.GEMINI_API_KEY.get_secret_value())
+        enabled = settings.GEMINI_ENABLED
+        return {
+            "provider": "gemini",
+            "model": settings.GEMINI_MODEL,
+            "thinking_level": settings.GEMINI_THINKING_LEVEL,
+            "enabled": enabled,
+            "configured": configured,
+            "status": "ready" if (enabled and configured) else ("disabled" if not enabled else "unconfigured"),
+        }
+
+    configured = not is_placeholder_secret(settings.LMSTUDIO_API_KEY.get_secret_value())
+    enabled = settings.LMSTUDIO_ENABLED
+    return {
+        "provider": "lmstudio",
+        "model": settings.LMSTUDIO_MODEL,
+        "enabled": enabled,
+        "configured": configured,
+        "status": "ready" if (enabled and configured) else ("disabled" if not enabled else "unconfigured"),
+    }
+
+
 def attach_speech_to_interpretation_response(
     resp: AssistantInterpretationResponse,
     tz_name: str | None = None,
@@ -305,8 +363,18 @@ async def interpret_user_request(
         pending_context=None,
     )
 
-    # 5. Invoke internal interpretation service (LM Studio provider)
-    interp_envelope = await service.interpret_text(context)
+    # 5. Invoke internal interpretation service (configured LLM provider)
+    inflight_key = (
+        f"interpret:{household_id}:{actor.id}:{payload.submission_key}"
+        if payload.submission_key
+        else None
+    )
+    interp_envelope = await service.interpret_text(
+        context,
+        user_id=str(actor.id),
+        household_id=str(household_id),
+        inflight_key=inflight_key,
+    )
 
     if not interp_envelope.is_valid or interp_envelope.outcome is None:
         return AssistantErrorResponse(
@@ -809,7 +877,12 @@ async def reply_to_clarification(
     )
 
     # 6. Invoke interpretation service
-    interp_envelope = await service.interpret_text(context)
+    interp_envelope = await service.interpret_text(
+        context,
+        user_id=str(actor.id),
+        household_id=str(household_id),
+        inflight_key=f"clarify:{household_id}:{actor.id}:{payload.clarification_id}",
+    )
 
     if not interp_envelope.is_valid or interp_envelope.outcome is None:
         db.rollback()

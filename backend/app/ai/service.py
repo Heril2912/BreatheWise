@@ -21,10 +21,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import ValidationError
 
-from app.ai.adapter import LMStudioAdapter
+from app.ai.adapter import (
+    InterpretationAdapter,
+    create_interpretation_adapter,
+)
 from app.ai.exceptions import (
     AIInterpretationError,
 )
+from app.ai.guardrails import AIAdmissionGuard
 from app.ai.prompt import (
     INTERPRETATION_PROMPT_VERSION,
     build_interpretation_prompt,
@@ -183,46 +187,70 @@ class InterpretationService:
     def __init__(
         self,
         config: Settings | None = None,
-        adapter: LMStudioAdapter | None = None,
+        adapter: InterpretationAdapter | None = None,
+        admission_guard: AIAdmissionGuard | None = None,
     ):
         self.config = config or settings
-        self.adapter = adapter or LMStudioAdapter(config=self.config)
+        self.adapter = adapter or create_interpretation_adapter(config=self.config)
+        self.admission_guard = admission_guard or AIAdmissionGuard(config=self.config)
+
+    async def aclose(self) -> None:
+        await self.adapter.aclose()
+
+    def _active_provider_limits(self) -> tuple[str, str, int, int]:
+        provider = self.config.LLM_PROVIDER
+        if provider == "gemini":
+            return (
+                "gemini",
+                self.config.GEMINI_MODEL,
+                self.config.GEMINI_MAX_INPUT_CHARS,
+                self.config.GEMINI_MAX_CANDIDATES,
+            )
+        return (
+            "lmstudio",
+            self.config.LMSTUDIO_MODEL,
+            self.config.LMSTUDIO_MAX_INPUT_CHARS,
+            self.config.LMSTUDIO_MAX_CANDIDATES,
+        )
 
     async def interpret_text(
         self,
         context: InterpretationContextEnvelope,
+        *,
+        user_id: str | None = None,
+        household_id: str | None = None,
+        inflight_key: str | None = None,
     ) -> InterpretationResultEnvelope:
         """
         Executes bounded, authenticated interpretation of the provided user text context.
         """
         prompt_version = INTERPRETATION_PROMPT_VERSION
         schema_version = INTERPRETATION_SCHEMA_VERSION
-        model_name = self.config.LMSTUDIO_MODEL
+        provider_name, model_name, max_input_chars, max_candidates = (
+            self._active_provider_limits()
+        )
+        correlation_id = uuid.uuid4().hex[:12]
 
         logger.info(
-            "interpret_text context: prompt=%s schema=%s candidates=%d details=%s truncated=%s",
+            "interpret_text start: corr=%s provider=%s model=%s prompt=%s schema=%s candidates=%d truncated=%s",
+            correlation_id,
+            provider_name,
+            model_name,
             prompt_version,
             schema_version,
             len(context.candidates),
-            [
-                {
-                    "id": str(c.id),
-                    "v": c.version,
-                    "status": c.status.value,
-                    "sched": str(c.scheduled_date or c.scheduled_start or "unscheduled"),
-                }
-                for c in context.candidates
-            ],
             context.retrieval_scope.truncated if context.retrieval_scope else None,
         )
 
         # 1. Enforce length bounds on user text and context
-        if len(context.user_text) > self.config.LMSTUDIO_MAX_INPUT_CHARS:
+        if len(context.user_text) > max_input_chars:
             diag = InterpretationDiagnostics(
+                provider=provider_name,
                 prompt_version=prompt_version,
                 schema_version=schema_version,
                 model=model_name,
                 duration_ms=0.0,
+                correlation_id=correlation_id,
                 validation_status="REJECTED",
                 rejection_reason="Input text exceeds maximum allowed characters.",
             )
@@ -230,16 +258,18 @@ class InterpretationService:
                 outcome=None,
                 is_valid=False,
                 error_code="INPUT_TOO_LONG",
-                error_message=f"Input text exceeds maximum limit of {self.config.LMSTUDIO_MAX_INPUT_CHARS} characters.",
+                error_message=f"Input text exceeds maximum limit of {max_input_chars} characters.",
                 diagnostics=diag,
             )
 
-        if len(context.candidates) > self.config.LMSTUDIO_MAX_CANDIDATES:
+        if len(context.candidates) > max_candidates:
             diag = InterpretationDiagnostics(
+                provider=provider_name,
                 prompt_version=prompt_version,
                 schema_version=schema_version,
                 model=model_name,
                 duration_ms=0.0,
+                correlation_id=correlation_id,
                 validation_status="REJECTED",
                 rejection_reason="Candidate list exceeds maximum allowed candidates.",
             )
@@ -247,22 +277,37 @@ class InterpretationService:
                 outcome=None,
                 is_valid=False,
                 error_code="TOO_MANY_CANDIDATES",
-                error_message=f"Candidate collection exceeds maximum limit of {self.config.LMSTUDIO_MAX_CANDIDATES}.",
+                error_message=f"Candidate collection exceeds maximum limit of {max_candidates} items.",
                 diagnostics=diag,
             )
 
         # 2. Build versioned prompt messages
         messages = build_interpretation_prompt(context)
 
-        # 3. Call adapter
+        # 3. Call adapter behind process-local admission guard
         try:
-            gen_result = await self.adapter.generate_interpretation(messages)
+            async with self.admission_guard.acquire(
+                user_key=user_id,
+                household_key=household_id,
+                inflight_key=inflight_key,
+            ):
+                gen_result = await self.adapter.generate_interpretation(messages)
+            self.admission_guard.record_token_usage(gen_result.total_tokens)
         except AIInterpretationError as err:
+            logger.warning(
+                "interpret_text error: corr=%s provider=%s model=%s code=%s",
+                correlation_id,
+                provider_name,
+                model_name,
+                err.code,
+            )
             diag = InterpretationDiagnostics(
+                provider=provider_name,
                 prompt_version=prompt_version,
                 schema_version=schema_version,
                 model=model_name,
                 duration_ms=0.0,
+                correlation_id=correlation_id,
                 validation_status="ERROR",
                 rejection_reason=err.code,
             )
@@ -274,12 +319,18 @@ class InterpretationService:
                 diagnostics=diag,
             )
         except Exception as exc:
-            logger.error("Unhandled error during AI interpretation: %s", type(exc).__name__)
+            logger.error(
+                "Unhandled error during AI interpretation: corr=%s type=%s",
+                correlation_id,
+                type(exc).__name__,
+            )
             diag = InterpretationDiagnostics(
+                provider=provider_name,
                 prompt_version=prompt_version,
                 schema_version=schema_version,
                 model=model_name,
                 duration_ms=0.0,
+                correlation_id=correlation_id,
                 validation_status="ERROR",
                 rejection_reason="INTERNAL_ERROR",
             )
@@ -309,14 +360,26 @@ class InterpretationService:
             fallback_date=_auth_fallback_date,
         )
         if parse_error or parsed_payload is None:
+            logger.warning(
+                "interpret_text rejected_schema: corr=%s provider=%s model=%s attempt=%d duration_ms=%.1f",
+                correlation_id,
+                provider_name,
+                model_name,
+                gen_result.attempt_count,
+                gen_result.duration_ms,
+            )
             diag = InterpretationDiagnostics(
+                provider=provider_name,
                 prompt_version=prompt_version,
                 schema_version=schema_version,
                 model=model_name,
                 duration_ms=gen_result.duration_ms,
+                attempt_count=gen_result.attempt_count,
+                correlation_id=correlation_id,
                 finish_reason=gen_result.finish_reason,
                 prompt_tokens=gen_result.prompt_tokens,
                 completion_tokens=gen_result.completion_tokens,
+                thoughts_tokens=gen_result.thoughts_tokens,
                 total_tokens=gen_result.total_tokens,
                 validation_status="REJECTED",
                 rejection_reason=parse_error,
@@ -349,14 +412,26 @@ class InterpretationService:
                 full_evidence_corpus += f" {t.text}"
         verification_error = self._verify_domain_integrity(parsed_payload, valid_candidate_ids, full_evidence_corpus)
         if verification_error:
+            logger.warning(
+                "interpret_text rejected_integrity: corr=%s provider=%s model=%s attempt=%d duration_ms=%.1f",
+                correlation_id,
+                provider_name,
+                model_name,
+                gen_result.attempt_count,
+                gen_result.duration_ms,
+            )
             diag = InterpretationDiagnostics(
+                provider=provider_name,
                 prompt_version=prompt_version,
                 schema_version=schema_version,
                 model=model_name,
                 duration_ms=gen_result.duration_ms,
+                attempt_count=gen_result.attempt_count,
+                correlation_id=correlation_id,
                 finish_reason=gen_result.finish_reason,
                 prompt_tokens=gen_result.prompt_tokens,
                 completion_tokens=gen_result.completion_tokens,
+                thoughts_tokens=gen_result.thoughts_tokens,
                 total_tokens=gen_result.total_tokens,
                 validation_status="REJECTED",
                 rejection_reason=verification_error,
@@ -370,14 +445,32 @@ class InterpretationService:
             )
 
         # 6. Success
+        logger.info(
+            "interpret_text ok: corr=%s provider=%s model=%s schema=%s attempt=%d duration_ms=%.1f "
+            "prompt_tokens=%s completion_tokens=%s thoughts_tokens=%s total_tokens=%s",
+            correlation_id,
+            provider_name,
+            model_name,
+            schema_version,
+            gen_result.attempt_count,
+            gen_result.duration_ms,
+            gen_result.prompt_tokens,
+            gen_result.completion_tokens,
+            gen_result.thoughts_tokens,
+            gen_result.total_tokens,
+        )
         diag = InterpretationDiagnostics(
+            provider=provider_name,
             prompt_version=prompt_version,
             schema_version=schema_version,
             model=model_name,
             duration_ms=gen_result.duration_ms,
+            attempt_count=gen_result.attempt_count,
+            correlation_id=correlation_id,
             finish_reason=gen_result.finish_reason,
             prompt_tokens=gen_result.prompt_tokens,
             completion_tokens=gen_result.completion_tokens,
+            thoughts_tokens=gen_result.thoughts_tokens,
             total_tokens=gen_result.total_tokens,
             validation_status="VALID",
             rejection_reason=None,

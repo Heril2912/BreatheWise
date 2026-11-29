@@ -487,13 +487,17 @@ class InterpretationContextEnvelope(BaseModel):
 
 class InterpretationDiagnostics(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    provider: str = "gemini"
     prompt_version: str
     schema_version: str
     model: str
     duration_ms: float
+    attempt_count: int = 1
+    correlation_id: str | None = None
     finish_reason: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    thoughts_tokens: int | None = None
     total_tokens: int | None = None
     validation_status: str
     rejection_reason: str | None = None

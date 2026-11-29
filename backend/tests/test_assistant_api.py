@@ -322,7 +322,7 @@ def test_interpret_stale_version_conflict_rejected(
     db_session.refresh(act)
 
     # Simulate: activity gets updated in DB between candidate retrieval and validation
-    async def mock_interpret(context: InterpretationContextEnvelope):
+    async def mock_interpret(context: InterpretationContextEnvelope, **_kwargs):
         # Mutate version in DB while inference was running
         inner_act = db_session.get(Activity, act.id)
         inner_act.version = 2

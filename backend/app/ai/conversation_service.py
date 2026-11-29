@@ -155,12 +155,18 @@ class ConversationService:
         ) or 0
         seq = last_seq + 1
 
+        max_chars = (
+            settings.GEMINI_MAX_INPUT_CHARS
+            if settings.LLM_PROVIDER == "gemini"
+            else settings.LMSTUDIO_MAX_INPUT_CHARS
+        )
+
         turn = ConversationTurn(
             conversation_id=conversation.id,
             workflow_id=workflow_id,
             sequence_number=seq,
             role=role,
-            content=content[: settings.LMSTUDIO_MAX_INPUT_CHARS],
+            content=content[:max_chars],
             structured_payload=structured_payload,
             turn_metadata=turn_metadata,
             created_at=current_time,

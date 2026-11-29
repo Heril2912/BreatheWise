@@ -43,6 +43,7 @@ from app.modules.planner.schemas import ActivityStatusEnum, SubjectTypeEnum
 @pytest.fixture
 def test_settings() -> Settings:
     return Settings(
+        LLM_PROVIDER="lmstudio",
         LMSTUDIO_ENABLED=True,
         LMSTUDIO_BASE_URL="http://127.0.0.1:1234/v1",
         LMSTUDIO_MODEL="qwen/qwen3-4b-2507",
