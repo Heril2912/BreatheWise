@@ -14,7 +14,7 @@ import {
   type ValidatedPreviewOperation,
 } from '../../api/assistant'
 import { ApiError } from '../../api/client'
-import { isAssistantMocked } from '../../shared/featureFlags'
+import { isAssistantMocked, isVoiceEnabled } from '../../shared/featureFlags'
 import { PLANNER_DRAFT_STORAGE_KEY } from '../planner/PlannerPage'
 import { SpeakingOrb, type SpeakingOrbState } from '../../components/SpeakingOrb'
 import {
@@ -60,12 +60,14 @@ export function AssistantPage({
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('envFixture') === '1'
   const isFixtureMode = isFixture || isEnvFixture || isAssistantMocked()
+  const voiceEnabled = isVoiceEnabled()
   const timeZone = household.timezone || 'UTC'
 
   const coordinator = useConversationCoordinator({
     householdId: household.id,
     userId: currentUser.id,
     householdTimezone: timeZone,
+    voiceEnabled,
     onActivityApplied,
   })
   const { startConversation, acquireSuspension, releaseSuspension } = coordinator
@@ -75,7 +77,7 @@ export function AssistantPage({
   }, [])
 
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [composerOpen, setComposerOpen] = useState(false)
+  const [composerOpen, setComposerOpen] = useState(!voiceEnabled)
   const [typedInput, setTypedInput] = useState('')
   const [submittingTyped, setSubmittingTyped] = useState(false)
   const [tipDismissed, setTipDismissed] = useState(false)
@@ -128,9 +130,9 @@ export function AssistantPage({
     }
   }, [drawerOpen])
 
-  // Auto-start only if mic permission is already granted (no unsolicited permission popup)
+  // Auto-start only if voice is enabled and mic permission is already granted (no unsolicited permission popup)
   useEffect(() => {
-    if (isFixtureMode) return
+    if (!voiceEnabled || isFixtureMode) return
     if (autoStartAttemptedRef.current === household.id) return
     autoStartAttemptedRef.current = household.id
 
@@ -153,7 +155,7 @@ export function AssistantPage({
     return () => {
       cancelled = true
     }
-  }, [household.id, isFixtureMode, startConversation])
+  }, [household.id, isFixtureMode, startConversation, voiceEnabled])
 
   // Suspend mic capture when typed composer is open
   useEffect(() => {
@@ -837,7 +839,7 @@ export function AssistantPage({
                   >
                     Reconcile
                   </button>
-                  {coordinator.speechError && (
+                  {voiceEnabled && coordinator.speechError && (
                     <button
                       type="button"
                       className="bw-voice-secondary-btn"
@@ -914,94 +916,98 @@ export function AssistantPage({
                 <span>{composerOpen ? 'Hide typing' : 'Type instead'}</span>
               </button>
 
-              <button
-                type="button"
-                className={`bw-assistant-mute-btn ${isMicPaused ? 'is-muted' : ''}`}
-                onClick={() => void handleMicToggle()}
-                aria-label={
-                  isMicPaused
-                    ? 'Start or resume microphone'
-                    : 'Pause microphone'
-                }
-                title={
-                  isMicPaused
-                    ? 'Start or resume microphone'
-                    : 'Pause microphone'
-                }
-              >
-                {isMicPaused ? (
-                  <svg
-                    width="22"
-                    height="22"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    aria-hidden="true"
+              {voiceEnabled && (
+                <>
+                  <button
+                    type="button"
+                    className={`bw-assistant-mute-btn ${isMicPaused ? 'is-muted' : ''}`}
+                    onClick={() => void handleMicToggle()}
+                    aria-label={
+                      isMicPaused
+                        ? 'Start or resume microphone'
+                        : 'Pause microphone'
+                    }
+                    title={
+                      isMicPaused
+                        ? 'Start or resume microphone'
+                        : 'Pause microphone'
+                    }
                   >
-                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                    <line x1="12" y1="19" x2="12" y2="23" />
-                    <line x1="8" y1="23" x2="16" y2="23" />
-                  </svg>
-                ) : (
-                  <svg
-                    width="22"
-                    height="22"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    aria-hidden="true"
-                  >
-                    <rect x="7" y="7" width="10" height="10" rx="2" />
-                  </svg>
-                )}
-              </button>
+                    {isMicPaused ? (
+                      <svg
+                        width="22"
+                        height="22"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        aria-hidden="true"
+                      >
+                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                        <line x1="12" y1="19" x2="12" y2="23" />
+                        <line x1="8" y1="23" x2="16" y2="23" />
+                      </svg>
+                    ) : (
+                      <svg
+                        width="22"
+                        height="22"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        aria-hidden="true"
+                      >
+                        <rect x="7" y="7" width="10" height="10" rx="2" />
+                      </svg>
+                    )}
+                  </button>
 
-              <button
-                type="button"
-                className={`bw-assistant-pill-btn ${
-                  coordinator.isSpeakerMuted ? 'is-muted' : ''
-                }`}
-                onClick={() => coordinator.toggleSpeakerMute()}
-                aria-pressed={coordinator.isSpeakerMuted}
-              >
-                {coordinator.isSpeakerMuted ? (
-                  <>
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      aria-hidden="true"
-                    >
-                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                      <line x1="23" y1="9" x2="17" y2="15" />
-                      <line x1="17" y1="9" x2="23" y2="15" />
-                    </svg>
-                    <span>Voice muted</span>
-                  </>
-                ) : (
-                  <>
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      aria-hidden="true"
-                    >
-                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                    </svg>
-                    <span>Voice on</span>
-                  </>
-                )}
-              </button>
+                  <button
+                    type="button"
+                    className={`bw-assistant-pill-btn ${
+                      coordinator.isSpeakerMuted ? 'is-muted' : ''
+                    }`}
+                    onClick={() => coordinator.toggleSpeakerMute()}
+                    aria-pressed={coordinator.isSpeakerMuted}
+                  >
+                    {coordinator.isSpeakerMuted ? (
+                      <>
+                        <svg
+                          width="16"
+                          height="16"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          aria-hidden="true"
+                        >
+                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                          <line x1="23" y1="9" x2="17" y2="15" />
+                          <line x1="17" y1="9" x2="23" y2="15" />
+                        </svg>
+                        <span>Voice muted</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg
+                          width="16"
+                          height="16"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          aria-hidden="true"
+                        >
+                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                        </svg>
+                        <span>Voice on</span>
+                      </>
+                    )}
+                  </button>
+                </>
+              )}
 
               {(coordinator.speechState === 'playing' ||
                 coordinator.speechState === 'generating') && (

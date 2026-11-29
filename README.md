@@ -178,7 +178,9 @@ npm run build
 
 ## AI Assistant Configuration (Gemini Developer API)
 
-BreatheWise uses the **Gemini Developer API** (`gemini-3.8-flash` by default) via the official Python `google-genai` SDK on the FastAPI backend for structured text interpretation. Local speech-to-text (Moonshine) and text-to-speech (Kokoro) remain unchanged and local; LM Studio is no longer required for ordinary assistant use.
+BreatheWise uses the **Gemini Developer API** (`gemini-3.8-flash` by default) via the official Python `google-genai` SDK on the FastAPI backend for structured text interpretation. Local speech-to-text (Moonshine) and text-to-speech (Kokoro) remain unchanged and local.
+
+For a complete from-scratch installation guide, see [SETUP.md](SETUP.md).
 
 ### Setup & Key Configuration
 1. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey) under a dedicated BreatheWise project (keep the key restricted to the Gemini API).
@@ -198,9 +200,6 @@ BreatheWise uses the **Gemini Developer API** (`gemini-3.8-flash` by default) vi
 - **Billing & retention**: Unpaid (free-tier) API usage may be used for product improvement under Google's terms; prefer a billing-enabled project for real household data. Paid-service terms differ from unpaid terms, but are not a zero-retention guarantee.
 - **Age & audience**: Operate the assistant as adult-operated and preserve guardian controls; review Google's current API terms regarding under-18 access before any wider family release.
 - **Process-local limits**: Built-in concurrency, per-user/household rate limits, and daily request/token budgets are enforced in-process for single-worker local deployments. Multi-worker deployments require shared PostgreSQL atomic accounting.
-
-### Explicit Rollback to LM Studio
-To roll back to local LM Studio inference without code changes, set `LLM_PROVIDER=lmstudio` (and ensure `LMSTUDIO_BASE_URL`, `LMSTUDIO_MODEL`, and `LMSTUDIO_API_KEY` are configured) in `backend/.env` and restart the backend.
 
 ---
 
